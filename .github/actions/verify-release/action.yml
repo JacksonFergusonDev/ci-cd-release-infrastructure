@@ -1,0 +1,80 @@
+name: Verify Tauri / Cargo release metadata
+description: >-
+  Validate release manifests against the tag (or read current version for a dry
+  run), detect prereleases, and write the CHANGELOG section to notes.md.
+  Internal to verify-release.yml; resolved via `$/` so the script matches the
+  workflow commit.
+
+inputs:
+  dry_run:
+    description: Whether this run is a dry run (reads current manifest version and Unreleased notes)
+    required: true
+  tag:
+    description: Git tag name being released (e.g., v0.1.0)
+    required: true
+  notes_path:
+    description: Destination file path for the extracted Markdown release notes
+    required: true
+  cargo_toml:
+    description: Relative path to Cargo.toml
+    required: false
+    default: Cargo.toml
+  package_json:
+    description: Relative path to frontend package.json (empty to skip)
+    required: false
+    default: app/package.json
+  tauri_conf:
+    description: Relative path to tauri.conf.json (empty to skip)
+    required: false
+    default: app/src-tauri/tauri.conf.json
+  changelog:
+    description: Relative path to CHANGELOG.md
+    required: false
+    default: CHANGELOG.md
+
+outputs:
+  version:
+    description: Normalized semantic version without leading v
+    value: ${{ steps.verify.outputs.version }}
+  prerelease:
+    description: "'true' if version contains a SemVer prerelease hyphen, else 'false'"
+    value: ${{ steps.verify.outputs.prerelease }}
+
+runs:
+  using: composite
+  steps:
+    - name: Verify manifests and write release notes
+      id: verify
+      shell: bash
+      env:
+        DRY_RUN: ${{ inputs.dry_run }}
+        TAG: ${{ inputs.tag }}
+        NOTES_PATH: ${{ inputs.notes_path }}
+        CARGO_TOML: ${{ inputs.cargo_toml }}
+        PACKAGE_JSON: ${{ inputs.package_json }}
+        TAURI_CONF: ${{ inputs.tauri_conf }}
+        CHANGELOG: ${{ inputs.changelog }}
+      run: |
+        REPO_ROOT="$GITHUB_ACTION_PATH/../../.."
+        SCRIPT=(
+          uv run --no-project "$REPO_ROOT/scripts/tauri_release.py"
+          --cargo-toml "$CARGO_TOML"
+          --package-json "$PACKAGE_JSON"
+          --tauri-conf "$TAURI_CONF"
+          --changelog "$CHANGELOG"
+        )
+        if [[ "$DRY_RUN" == "true" ]]; then
+          version="$("${SCRIPT[@]}" version)"
+          notes_key="Unreleased"
+          echo "::notice::Dry run of ${version} from ${TAG}: everything is built, nothing is published."
+        else
+          version="$("${SCRIPT[@]}" check "$TAG")"
+          notes_key="$version"
+        fi
+        "${SCRIPT[@]}" notes "$notes_key" > "$NOTES_PATH"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        if [[ "$version" == *-* ]]; then
+          echo "prerelease=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "prerelease=false" >> "$GITHUB_OUTPUT"
+        fi

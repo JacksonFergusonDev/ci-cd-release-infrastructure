@@ -1,0 +1,54 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:best-practices",
+    ":semanticCommits",
+    ":prHourlyLimit2"
+  ],
+  "timezone": "America/Vancouver",
+  "schedule": [
+    "* * * * 1"
+  ],
+  "lockFileMaintenance": {
+    "schedule": [
+      "* * * * 1"
+    ]
+  },
+  "internalChecksFilter": "strict",
+  "rebaseWhen": "conflicted",
+  "labels": [
+    "dependencies",
+    "chore"
+  ],
+  "vulnerabilityAlerts": {
+    "schedule": [
+      "at any time"
+    ]
+  },
+  "packageRules": [
+    {
+      "description": "Wait one week before routine updates.",
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "minimumReleaseAge": "1 week"
+    },
+    {
+      "description": "Group routine workflow action updates.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "groupName": "github-actions"
+    }
+  ]
+}

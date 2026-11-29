@@ -1,0 +1,73 @@
+name: Cache macOS Rust build
+description: >-
+  Reuse the complete Cargo target directory and compiled workspace crates across
+  macOS CI runs by restoring timestamps of unchanged source and Tauri inputs.
+
+inputs:
+  target:
+    description: Native Rust target triple (e.g., aarch64-apple-darwin)
+    required: true
+  rust-version:
+    description: Rust toolchain cache key (e.g., steps.rust.outputs.cachekey)
+    required: true
+  tauri-dir:
+    description: Relative path to the Tauri crate directory (empty to skip Tauri handling)
+    required: false
+    default: app/src-tauri
+  generated-paths:
+    description: Comma-separated generated directories consumed by Cargo or Tauri
+    required: false
+    default: app/dist,app/src-tauri/binaries
+  seed-rust-cache:
+    description: Seed a cold full-target miss from Swatinem/rust-cache if available
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Identify the build environment and source tree
+      id: key
+      shell: bash
+      env:
+        RUST_VERSION: ${{ inputs.rust-version }}
+        RUST_TARGET: ${{ inputs.target }}
+      run: |
+        image_version="${ImageVersion:-unknown}"
+        environment="macos-target-v1-$RUST_TARGET-$GITHUB_JOB-$image_version-$RUST_VERSION-"
+        echo "environment=$environment" >> "$GITHUB_OUTPUT"
+        echo "prefix=$environment$(git hash-object Cargo.lock)-" >> "$GITHUB_OUTPUT"
+        echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+    - name: Restore full Cargo target
+      id: target
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          target/
+          ~/.cargo/registry/
+          ~/.cargo/git/
+        key: ${{ steps.key.outputs.prefix }}${{ steps.key.outputs.tree }}
+        # Prefer the same lockfile. After dependency or version changes,
+        # Cargo can still reuse crates with matching fingerprints.
+        restore-keys: |
+          ${{ steps.key.outputs.prefix }}
+          ${{ steps.key.outputs.environment }}
+
+    - name: Restore dependency cache on a full cache miss
+      if: inputs.seed-rust-cache == 'true' && steps.target.outputs.cache-hit == ''
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        key: ${{ inputs.target }}
+        save-if: false
+
+    - name: Restore timestamps of unchanged build inputs
+      shell: bash
+      env:
+        TAURI_DIR: ${{ inputs.tauri-dir }}
+        GENERATED_PATHS: ${{ inputs.generated-paths }}
+      run: |
+        REPO_ROOT="$GITHUB_ACTION_PATH/../../.."
+        python3 "$REPO_ROOT/scripts/restore_cargo_input_times.py" \
+          --tauri-dir "$TAURI_DIR" \
+          --generated-paths "$GENERATED_PATHS"
