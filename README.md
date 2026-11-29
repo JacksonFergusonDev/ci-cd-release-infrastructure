@@ -22,27 +22,37 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 .
 ├── .github/
 │   ├── actions/
-│   │   ├── update-formula-binary/ # Internal step for update-homebrew-binary.yml
-│   │   ├── update-formula-local/  # Internal step for update-homebrew-local.yml
-│   │   └── update-formula-pypi/   # Internal step for update-homebrew.yml
+│   │   ├── macos-rust-cache/        # Reusable full-target macOS Cargo cache + mtime restore
+│   │   ├── macos-rust-cache-finish/ # Companion step to stamp completed macOS Cargo builds
+│   │   ├── update-formula-binary/   # Internal step for update-homebrew-binary.yml
+│   │   ├── update-formula-local/    # Internal step for update-homebrew-local.yml
+│   │   ├── update-formula-pypi/     # Internal step for update-homebrew.yml
+│   │   └── verify-release/          # Internal step for verify-release.yml
 │   └── workflows/
 │       ├── ci.yml                     # Internal verification pipeline
 │       ├── update-homebrew.yml        # Reusable workflow for PyPI-published packages
 │       ├── update-homebrew-binary.yml # Reusable workflow for prebuilt-binary releases
-│       └── update-homebrew-local.yml  # Reusable workflow using caller repository manifests
+│       ├── update-homebrew-local.yml  # Reusable workflow using caller repository manifests
+│       └── verify-release.yml         # Reusable tag, manifest, and CHANGELOG verifier
+├── default.json                     # Shared Renovate base preset
+├── tauri-rust.json                  # Shared Renovate preset for Tauri + Cargo workspaces
 ├── scripts/
-│   ├── _brew_utils.py             # Shared PyPI querying and Homebrew splicing logic
-│   ├── release.py                 # Turnkey atomic release orchestrator (uv & Cargo)
-│   ├── update_homebrew.py         # PyPI polling & Homebrew formula dependency splicing
-│   ├── update_homebrew_binary.py  # Prebuilt-binary Homebrew formula renderer & splicer
-│   └── update_homebrew_local.py   # Manifest-based Homebrew formula dependency splicing
+│   ├── _brew_utils.py               # Shared PyPI querying and Homebrew splicing logic
+│   ├── release.py                   # Turnkey atomic release orchestrator (uv & Cargo)
+│   ├── restore_cargo_input_times.py # Cargo/Tauri input mtime restorer for macOS caches
+│   ├── tauri_release.py             # Multi-manifest + CHANGELOG release tool (Tauri & Cargo)
+│   ├── update_homebrew.py           # PyPI polling & Homebrew formula dependency splicing
+│   ├── update_homebrew_binary.py    # Prebuilt-binary Homebrew formula renderer & splicer
+│   └── update_homebrew_local.py     # Manifest-based Homebrew formula dependency splicing
 └── tests/
-    ├── test_brew_utils.py         # Unit tests for shared Homebrew utilities
-    ├── test_release.py            # Unit tests for release orchestration & rollback
-    ├── test_release_git.py        # Integration tests against real git, uv, and cargo
-    ├── test_update_homebrew.py    # Unit tests for PyPI synchronization
-    ├── test_update_homebrew_binary.py # Unit tests for prebuilt-binary formula updates
-    └── test_update_homebrew_local.py # Unit tests for local manifest synchronization
+    ├── test_brew_utils.py               # Unit tests for shared Homebrew utilities
+    ├── test_release.py                  # Unit tests for release orchestration & rollback
+    ├── test_release_git.py              # Integration tests against real git, uv, and cargo
+    ├── test_restore_cargo_input_times.py # Unit tests for macOS Rust cache mtime restoration
+    ├── test_tauri_release.py            # Unit and git tests for multi-manifest Tauri releases
+    ├── test_update_homebrew.py          # Unit tests for PyPI synchronization
+    ├── test_update_homebrew_binary.py   # Unit tests for prebuilt-binary formula updates
+    └── test_update_homebrew_local.py    # Unit tests for local manifest synchronization
 ```
 
 ---
@@ -121,6 +131,28 @@ jobs:
     secrets:
       TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
 ```
+
+### 4. Release Metadata Verifier (`verify-release.yml`)
+
+Validates release manifests (`Cargo.toml`, `app/package.json`, `app/src-tauri/tauri.conf.json`) against the pushed tag, extracts the corresponding `CHANGELOG.md` section into a `notes` artifact, and exposes `version` and `prerelease` outputs. In dry-run mode, validates that all manifests agree and extracts the `Unreleased` section.
+
+**Caller Workflow Usage:**
+
+```yaml
+jobs:
+  verify:
+    name: Check the tag and notes
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@main
+    with:
+      dry_run: ${{ github.event_name != 'push' }}
+```
+
+---
+
+## 🧩 Reusable Composite Actions & Renovate Presets
+
+- **macOS Rust build cache (`.github/actions/macos-rust-cache` + `.github/actions/macos-rust-cache-finish`)**: Caches full `target/`, `~/.cargo/registry/`, and `~/.cargo/git/` on macOS runners and restores timestamps of unchanged Cargo and Tauri inputs (including both gitignored and tracked `permissions/autogenerated/` directories) so Cargo reuses compiled workspace crates across runs.
+- **Renovate presets (`default.json`, `tauri-rust.json`)**: Extend `github>JacksonFergusonDev/ci-cd-release-infrastructure` for base policies or `github>JacksonFergusonDev/ci-cd-release-infrastructure:tauri-rust` for Tauri + Cargo workspaces (including grouped Rust/Tauri/frontend updates and synced `rust-toolchain.toml` + workflow Rust versions).
 
 ### Testing Workflow Changes
 

@@ -1,0 +1,23 @@
+name: Finish macOS Rust build cache
+description: >-
+  Record completion metadata and Tauri directory timestamps before actions/cache
+  saves the Cargo target directory at the end of a macOS CI job.
+
+inputs:
+  tauri-dir:
+    description: Relative path to the Tauri crate directory (empty to skip Tauri handling)
+    required: false
+    default: app/src-tauri
+
+runs:
+  using: composite
+  steps:
+    - name: Mark the completed build for caching
+      shell: bash
+      env:
+        TAURI_DIR: ${{ inputs.tauri-dir }}
+      run: |
+        REPO_ROOT="$GITHUB_ACTION_PATH/../../.."
+        python3 "$REPO_ROOT/scripts/restore_cargo_input_times.py" \
+          --finished \
+          --tauri-dir "$TAURI_DIR"

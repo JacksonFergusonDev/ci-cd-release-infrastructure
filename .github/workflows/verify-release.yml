@@ -1,0 +1,89 @@
+name: Verify Release Metadata
+
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        description: Dry run mode (validate manifests agree and extract Unreleased notes)
+        required: false
+        type: boolean
+        default: false
+      tag:
+        description: Release tag (defaults to github.ref_name)
+        required: false
+        type: string
+        default: ''
+      cargo_toml:
+        description: Relative path to Cargo.toml
+        required: false
+        type: string
+        default: Cargo.toml
+      package_json:
+        description: Relative path to frontend package.json (empty to skip)
+        required: false
+        type: string
+        default: app/package.json
+      tauri_conf:
+        description: Relative path to tauri.conf.json (empty to skip)
+        required: false
+        type: string
+        default: app/src-tauri/tauri.conf.json
+      changelog:
+        description: Relative path to CHANGELOG.md
+        required: false
+        type: string
+        default: CHANGELOG.md
+      artifact_name:
+        description: Name of the uploaded release notes artifact
+        required: false
+        type: string
+        default: notes
+    outputs:
+      version:
+        description: Normalized semantic version without leading v
+        value: ${{ jobs.verify.outputs.version }}
+      prerelease:
+        description: "'true' if version is a prerelease, else 'false'"
+        value: ${{ jobs.verify.outputs.prerelease }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Check the tag and notes
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+          python-version: "3.14"
+
+      - name: Check manifests and extract release notes
+        id: check
+        uses: $/.github/actions/verify-release
+        with:
+          dry_run: ${{ inputs.dry_run }}
+          tag: ${{ inputs.tag || github.ref_name }}
+          notes_path: ${{ runner.temp }}/notes.md
+          cargo_toml: ${{ inputs.cargo_toml }}
+          package_json: ${{ inputs.package_json }}
+          tauri_conf: ${{ inputs.tauri_conf }}
+          changelog: ${{ inputs.changelog }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ runner.temp }}/notes.md
+          if-no-files-found: error
