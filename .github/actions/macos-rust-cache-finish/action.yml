@@ -7,8 +7,11 @@ description: >-
 
 inputs:
   key:
-    description: Cache key from the macos-rust-cache step's key output
-    required: true
+    description: >-
+      Cache key from the macos-rust-cache step's key output. Without it the
+      cache is not saved.
+    required: false
+    default: ''
   cache-hit:
     description: The macos-rust-cache step's cache-hit output; an exact hit skips the save
     required: false
@@ -37,12 +40,18 @@ runs:
           --finished \
           --tauri-dir "$TAURI_DIR"
 
+    - name: Warn that the cache will not be saved without a key
+      if: inputs.key == ''
+      shell: bash
+      run: |
+        echo "::warning title=macos-rust-cache-finish::No key input, so the Cargo cache is not saved. Pass the macos-rust-cache step's key output."
+
     - name: Save full Cargo target
       # GitHub scopes caches saved from refs/pull/N/merge to that pull request
       # and evicts least recently used entries beyond 10 GB per repository, so
       # saving from pull requests pushes out the default branch's cache.
       if: >-
-        inputs.cache-hit != 'true' && (
+        inputs.key != '' && inputs.cache-hit != 'true' && (
           inputs.save == 'true' ||
           (inputs.save == 'auto' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
         )
