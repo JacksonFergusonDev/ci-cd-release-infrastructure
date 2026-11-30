@@ -1,9 +1,24 @@
 name: Finish macOS Rust build cache
 description: >-
-  Record completion metadata and Tauri directory timestamps before actions/cache
-  saves the Cargo target directory at the end of a macOS CI job.
+  Record completion metadata and Tauri directory timestamps, then save the Cargo
+  target directory restored by macos-rust-cache. By default it saves only on the
+  repository's default branch, so pull requests restore that cache without
+  evicting it.
 
 inputs:
+  key:
+    description: Cache key from the macos-rust-cache step's key output
+    required: true
+  cache-hit:
+    description: The macos-rust-cache step's cache-hit output; an exact hit skips the save
+    required: false
+    default: 'false'
+  save:
+    description: >-
+      Whether to save the cache: 'auto' saves only on the default branch,
+      'true' always saves, and 'false' never saves
+    required: false
+    default: auto
   tauri-dir:
     description: Relative path to the Tauri crate directory (empty to skip Tauri handling)
     required: false
@@ -21,3 +36,21 @@ runs:
         python3 "$REPO_ROOT/scripts/restore_cargo_input_times.py" \
           --finished \
           --tauri-dir "$TAURI_DIR"
+
+    - name: Save full Cargo target
+      # GitHub scopes caches saved from refs/pull/N/merge to that pull request
+      # and evicts least recently used entries beyond 10 GB per repository, so
+      # saving from pull requests pushes out the default branch's cache.
+      if: >-
+        inputs.cache-hit != 'true' && (
+          inputs.save == 'true' ||
+          (inputs.save == 'auto' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+        )
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        # Keep in sync with the restore step in macos-rust-cache.
+        path: |
+          target/
+          ~/.cargo/registry/
+          ~/.cargo/git/
+        key: ${{ inputs.key }}
