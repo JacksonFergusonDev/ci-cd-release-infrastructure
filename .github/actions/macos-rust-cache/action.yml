@@ -2,6 +2,8 @@ name: Cache macOS Rust build
 description: >-
   Reuse the complete Cargo target directory and compiled workspace crates across
   macOS CI runs by restoring timestamps of unchanged source and Tauri inputs.
+  This action only restores; pass its key output to macos-rust-cache-finish,
+  which saves the cache (by default only on the default branch).
 
 inputs:
   target:
@@ -23,6 +25,14 @@ inputs:
     required: false
     default: 'false'
 
+outputs:
+  key:
+    description: Exact cache key for this build; pass it to macos-rust-cache-finish
+    value: ${{ steps.key.outputs.prefix }}${{ steps.key.outputs.tree }}
+  cache-hit:
+    description: "'true' when the exact key was restored; pass it to macos-rust-cache-finish"
+    value: ${{ steps.target.outputs.cache-hit }}
+
 runs:
   using: composite
   steps:
@@ -41,8 +51,13 @@ runs:
 
     - name: Restore full Cargo target
       id: target
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Restore only. Saving happens in macos-rust-cache-finish so pull
+      # requests don't fill the 10 GB repository quota with caches that no
+      # other branch can read, evicting the default branch's cache.
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
+        # Keep in sync with the save step in macos-rust-cache-finish: the
+        # cache version depends on this exact path list.
         path: |
           target/
           ~/.cargo/registry/
