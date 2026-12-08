@@ -1,0 +1,86 @@
+name: Cache Rust dependencies
+description: >-
+  Restore and save the Cargo registry and dependency build artifacts with
+  Swatinem/rust-cache, using the shared defaults: save only from the default
+  branch, save after a failed job, and keep every crate in the registry cache.
+  Use this instead of calling Swatinem/rust-cache directly so every repository
+  follows the same policy.
+
+inputs:
+  key:
+    description: >-
+      Extra key that tells jobs apart, such as the matrix target. Swatinem
+      already adds the job id, runner OS, architecture, Rust version and
+      lockfile hash.
+    required: false
+    default: ''
+  save:
+    description: >-
+      Whether to save the cache: 'auto' saves only on the default branch,
+      'true' always saves, and 'false' never saves
+    required: false
+    default: auto
+  workspaces:
+    description: Cargo workspaces and target directories, as Swatinem's workspaces input
+    required: false
+    default: ''
+  cache-directories:
+    description: Additional directories to cache, one per line
+    required: false
+    default: ''
+  cache-on-failure:
+    description: Save the cache even when the job fails
+    required: false
+    default: 'true'
+  cache-all-crates:
+    description: Keep every crate in the registry cache, including tools from cargo install
+    required: false
+    default: 'true'
+
+outputs:
+  cache-hit:
+    description: "'true' when the exact key was restored"
+    value: ${{ steps.cache.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Decide whether to save the Rust cache
+      id: policy
+      shell: bash
+      env:
+        SAVE: ${{ inputs.save }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        # GitHub scopes caches saved from refs/pull/N/merge to that pull
+        # request and evicts least recently used entries beyond 10 GB per
+        # repository, so saving outside the default branch pushes out the cache
+        # every pull request restores from.
+        case "$SAVE" in
+          true) save=true ;;
+          false) save=false ;;
+          auto)
+            # Scheduled runs carry no repository in their event payload.
+            if [ -z "$DEFAULT_BRANCH" ]; then
+              DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+            fi
+            if [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ]; then save=true; else save=false; fi
+            ;;
+          *)
+            echo "::error title=rust-cache::save must be auto, true or false, not '$SAVE'"
+            exit 1
+            ;;
+        esac
+        echo "save=$save" >> "$GITHUB_OUTPUT"
+
+    - name: Restore Rust cache
+      id: cache
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        key: ${{ inputs.key }}
+        workspaces: ${{ inputs.workspaces }}
+        cache-directories: ${{ inputs.cache-directories }}
+        cache-on-failure: ${{ inputs.cache-on-failure }}
+        cache-all-crates: ${{ inputs.cache-all-crates }}
+        save-if: ${{ steps.policy.outputs.save }}

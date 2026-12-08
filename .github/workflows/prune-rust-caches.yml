@@ -1,0 +1,32 @@
+name: Prune Rust Caches
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Ref whose caches to prune, the default branch when empty
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: List what would be deleted without deleting it
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  prune:
+    name: Prune superseded Rust caches
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete superseded Rust caches
+        uses: $/.github/actions/prune-rust-caches
+        with:
+          ref: ${{ inputs.ref }}
+          dry-run: ${{ inputs.dry_run }}

@@ -1,0 +1,35 @@
+name: Prune superseded Rust caches
+description: >-
+  Keep only the newest Swatinem/rust-cache and macos-rust-cache entry per job
+  and target on one ref, and delete the rest, so the repository stays under
+  GitHub's 10 GB cache limit. Internal step for prune-rust-caches.yml. The
+  token needs the actions: write permission.
+
+inputs:
+  ref:
+    description: Ref whose caches to prune, the default branch when empty
+    required: false
+    default: ''
+  dry-run:
+    description: "'true' lists what would be deleted without deleting it"
+    required: false
+    default: 'false'
+  token:
+    description: Token with the actions write permission
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Delete superseded Rust caches
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PRUNE_REF: ${{ inputs.ref }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        args=()
+        if [ -n "$PRUNE_REF" ]; then args+=(--ref "$PRUNE_REF"); fi
+        if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+        python3 "$GITHUB_ACTION_PATH/../../../scripts/prune_rust_caches.py" "${args[@]}"

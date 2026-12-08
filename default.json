@@ -49,6 +49,17 @@
         "digest"
       ],
       "groupName": "github-actions"
+    },
+    {
+      "description": "Update this repository's shared actions and workflows in one PR, so every caller moves to a new release at once.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "JacksonFergusonDev/ci-cd-release-infrastructure",
+        "JacksonFergusonDev/ci-cd-release-infrastructure/**"
+      ],
+      "groupName": "shared CI infrastructure"
     }
   ]
 }

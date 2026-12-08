@@ -1,0 +1,8 @@
+- id: check-rust-cache
+  name: check Rust caches use the shared actions
+  description: >-
+    Fail when a workflow caches Cargo with Swatinem/rust-cache or actions/cache
+    directly instead of the rust-cache and macos-rust-cache actions here.
+  entry: scripts/check_rust_cache.py
+  language: script
+  files: ^\.github/(workflows/[^/]+\.ya?ml|actions/.+/action\.ya?ml)$
