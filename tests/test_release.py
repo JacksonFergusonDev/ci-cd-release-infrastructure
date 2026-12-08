@@ -421,10 +421,43 @@ def test_main_cargo_release_no_push(
 
     doc = tomlkit.parse(cargo.read_text(encoding="utf-8"))
     assert doc["package"]["version"] == "0.2.0"
-    assert ["cargo", "update", "--workspace", "--offline", "--quiet"] in executed_cmds
+    fetch_cmd = ["cargo", "fetch", "--locked", "--quiet"]
+    update_cmd = ["cargo", "update", "--workspace", "--offline", "--quiet"]
+    assert fetch_cmd in executed_cmds
+    assert update_cmd in executed_cmds
+    assert executed_cmds.index(fetch_cmd) < executed_cmds.index(update_cmd)
     assert ["git", "add", "Cargo.toml", "Cargo.lock"] in executed_cmds
     assert ["git", "commit", "-m", "chore: bump version to 0.2.0"] in executed_cmds
     assert "Release v0.2.0 created locally; push skipped." in capsys.readouterr().out
+
+
+def test_main_cargo_prefetch_failure_exits_before_mutation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker, capsys
+) -> None:
+    cargo = tmp_path / "Cargo.toml"
+    cargo.write_text('[package]\nname = "demo"\nversion = "0.1.4"\n', encoding="utf-8")
+    (tmp_path / "Cargo.lock").write_text("# lock\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    mocker.patch("shutil.which", return_value="/usr/bin/tool")
+
+    def fake_run(cmd, **kwargs):
+        if cmd == ["git", "rev-parse", "--abbrev-ref", "HEAD"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="main\n")
+        if cmd in (["git", "rev-parse", "HEAD"], ["git", "rev-parse", "origin/main"]):
+            return subprocess.CompletedProcess(cmd, 0, stdout="aaaa1111\n")
+        if cmd == ["cargo", "fetch", "--locked", "--quiet"]:
+            raise subprocess.CalledProcessError(101, cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="")
+
+    mocker.patch("scripts.release.run_cmd", side_effect=fake_run)
+
+    with pytest.raises(SystemExit) as exc:
+        release.main(["patch", "--no-push"])
+
+    assert exc.value.code == 1
+    assert "Failed to fetch locked dependencies" in capsys.readouterr().err
+    doc = tomlkit.parse(cargo.read_text(encoding="utf-8"))
+    assert doc["package"]["version"] == "0.1.4"
 
 
 def test_main_cargo_workspace_release_no_push(
@@ -437,8 +470,10 @@ def test_main_cargo_workspace_release_no_push(
     )
     monkeypatch.chdir(tmp_path)
     mocker.patch("shutil.which", return_value="/usr/bin/tool")
+    executed_cmds = []
 
     def fake_run(cmd, **kwargs):
+        executed_cmds.append(cmd)
         if cmd == ["git", "rev-parse", "--abbrev-ref", "HEAD"]:
             return subprocess.CompletedProcess(cmd, 0, stdout="main\n")
         if cmd in (["git", "rev-parse", "HEAD"], ["git", "rev-parse", "origin/main"]):
@@ -449,5 +484,6 @@ def test_main_cargo_workspace_release_no_push(
 
     release.main(["patch", "--no-push"])
 
+    assert ["cargo", "fetch", "--locked", "--quiet"] not in executed_cmds
     doc = tomlkit.parse(cargo.read_text(encoding="utf-8"))
     assert doc["workspace"]["package"]["version"] == "1.2.4"

@@ -46,6 +46,7 @@ class ProjectManifest:
     lock_tool: str
     lock_cmd: tuple[str, ...]
     version_keys: tuple[str, ...]
+    prefetch_cmd: tuple[str, ...] | None = None
 
 
 def _read_nested_str(doc: Any, keys: tuple[str, ...]) -> str | None:
@@ -105,6 +106,7 @@ def detect_project(root: Path = Path()) -> ProjectManifest:
             lock_tool="cargo",
             lock_cmd=("cargo", "update", "--workspace", "--offline", "--quiet"),
             version_keys=version_keys,
+            prefetch_cmd=("cargo", "fetch", "--locked", "--quiet"),
         )
 
     if pyproject_path.exists():
@@ -311,7 +313,10 @@ def main(argv: list[str] | None = None) -> None:
         _output(str(e), prefix="error", stderr=True)
         sys.exit(1)
 
-    _output("Checking tool prerequisites", prefix="1/6")
+    needs_prefetch = manifest.prefetch_cmd is not None and manifest.lock_path.exists()
+    total_steps = 7 if needs_prefetch else 6
+
+    _output("Checking tool prerequisites", prefix=f"1/{total_steps}")
     for tool in ("git", manifest.lock_tool):
         if not shutil.which(tool):
             _output(
@@ -321,7 +326,7 @@ def main(argv: list[str] | None = None) -> None:
             )
             sys.exit(1)
 
-    _output("Verifying release branch", prefix="2/6")
+    _output("Verifying release branch", prefix=f"2/{total_steps}")
     try:
         branch_res = run_cmd(["git", "rev-parse", "--abbrev-ref", "HEAD"])
         current_branch = branch_res.stdout.strip()
@@ -337,7 +342,7 @@ def main(argv: list[str] | None = None) -> None:
         )
         sys.exit(1)
 
-    _output("Checking for uncommitted or untracked changes", prefix="3/6")
+    _output("Checking for uncommitted or untracked changes", prefix=f"3/{total_steps}")
     status_res = run_cmd(["git", "status", "--porcelain"])
     if status_res.stdout.strip():
         _output(
@@ -348,7 +353,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.stderr.write(status_res.stdout)
         sys.exit(1)
 
-    _output("Checking synchronization with remote", prefix="4/6")
+    _output("Checking synchronization with remote", prefix=f"4/{total_steps}")
     try:
         run_cmd(["git", "fetch", args.remote, args.branch, "--tags", "--quiet"])
         local_hash = run_cmd(["git", "rev-parse", "HEAD"]).stdout.strip()
@@ -373,7 +378,7 @@ def main(argv: list[str] | None = None) -> None:
         )
         sys.exit(1)
 
-    _output(f"Validating {manifest.manifest_path} & SemVer", prefix="5/6")
+    _output(f"Validating {manifest.manifest_path} & SemVer", prefix=f"5/{total_steps}")
     manifest_path = manifest.manifest_path
     try:
         raw_text = manifest_path.read_text(encoding="utf-8")
@@ -392,7 +397,7 @@ def main(argv: list[str] | None = None) -> None:
     _output(f"Current version: {current_version}")
     _output(f"Candidate release version: {new_version} (tag: {new_tag})")
 
-    _output("Checking for tag collisions", prefix="6/6")
+    _output("Checking for tag collisions", prefix=f"6/{total_steps}")
     local_tag_check = run_cmd(["git", "tag", "-l", new_tag]).stdout.strip()
     if local_tag_check:
         _output(f"Tag '{new_tag}' already exists locally.", prefix="error", stderr=True)
@@ -408,6 +413,22 @@ def main(argv: list[str] | None = None) -> None:
             stderr=True,
         )
         sys.exit(1)
+
+    if needs_prefetch and manifest.prefetch_cmd is not None:
+        prefetch_cmd_str = " ".join(manifest.prefetch_cmd)
+        _output(
+            f"Verifying lockfile & fetching dependencies via {prefetch_cmd_str}",
+            prefix=f"7/{total_steps}",
+        )
+        try:
+            run_cmd(list(manifest.prefetch_cmd), capture=False)
+        except subprocess.CalledProcessError as e:
+            _output(
+                f"Failed to fetch locked dependencies via '{prefetch_cmd_str}': {e}",
+                prefix="error",
+                stderr=True,
+            )
+            sys.exit(1)
 
     # Run optional custom pre-flight commands
     for cmd in args.pre_flight_cmds:

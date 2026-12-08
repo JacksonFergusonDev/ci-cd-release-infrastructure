@@ -216,6 +216,7 @@ A turnkey, atomic release orchestrator for uv-based Python and Cargo Rust projec
    - Verifies synchronization with remote (`git fetch` and hash comparison).
    - Validates the manifest and SemVer structure.
    - Checks for local and remote tag collisions (`git ls-remote`).
+   - For Cargo projects with a `Cargo.lock`, verifies the lockfile and populates the local crate cache via `cargo fetch --locked --quiet`.
    - Executes any optional `--pre-flight` commands.
 1. **Phase 2: Transactional Execution & Rollback**
    - Updates the version in `pyproject.toml` or `Cargo.toml`.
