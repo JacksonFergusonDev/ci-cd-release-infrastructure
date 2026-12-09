@@ -1,4 +1,22 @@
+import os
+
 import pytest
+
+# Git exports GIT_DIR and related variables to hooks, for example when a
+# pre-push hook runs pytest from a worktree. Inherited, they point the tests'
+# `git` calls at this repository instead of their temporary ones: a fixture's
+# `git init --bare` then marks this checkout bare. Clear them at import, before
+# any fixture of any scope runs.
+for _var in (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+):
+    os.environ.pop(_var, None)
 
 
 @pytest.fixture(autouse=True)

@@ -24,20 +24,28 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 │   ├── actions/
 │   │   ├── macos-rust-cache/        # Reusable full-target macOS Cargo cache + mtime restore
 │   │   ├── macos-rust-cache-finish/ # Companion step to stamp completed macOS Cargo builds
+│   │   ├── prune-rust-caches/       # Internal step for prune-rust-caches.yml
+│   │   ├── rust-cache/              # Shared Swatinem/rust-cache defaults for every Rust job
 │   │   ├── update-formula-binary/   # Internal step for update-homebrew-binary.yml
 │   │   ├── update-formula-local/    # Internal step for update-homebrew-local.yml
 │   │   ├── update-formula-pypi/     # Internal step for update-homebrew.yml
 │   │   └── verify-release/          # Internal step for verify-release.yml
 │   └── workflows/
 │       ├── ci.yml                     # Internal verification pipeline
+│       ├── prune-rust-caches.yml      # Reusable cleanup of superseded Rust caches
 │       ├── update-homebrew.yml        # Reusable workflow for PyPI-published packages
 │       ├── update-homebrew-binary.yml # Reusable workflow for prebuilt-binary releases
 │       ├── update-homebrew-local.yml  # Reusable workflow using caller repository manifests
 │       └── verify-release.yml         # Reusable tag, manifest, and CHANGELOG verifier
+├── .pre-commit-hooks.yaml            # check-rust-cache and check-version-pins hooks
 ├── default.json                     # Shared Renovate base preset
+├── rust.json                        # Shared Renovate preset for Cargo workspaces
 ├── tauri-rust.json                  # Shared Renovate preset for Tauri + Cargo workspaces
 ├── scripts/
 │   ├── _brew_utils.py               # Shared PyPI querying and Homebrew splicing logic
+│   ├── check_rust_cache.py          # Drift check behind the check-rust-cache hook
+│   ├── check_version_pins.py        # Pin comment check behind the check-version-pins hook
+│   ├── prune_rust_caches.py         # Deletes superseded Rust caches on one ref
 │   ├── release.py                   # Turnkey atomic release orchestrator (uv & Cargo)
 │   ├── restore_cargo_input_times.py # Cargo/Tauri input mtime restorer for macOS caches
 │   ├── tauri_release.py             # Multi-manifest + CHANGELOG release tool (Tauri & Cargo)
@@ -46,6 +54,9 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 │   └── update_homebrew_local.py     # Manifest-based Homebrew formula dependency splicing
 └── tests/
     ├── test_brew_utils.py               # Unit tests for shared Homebrew utilities
+    ├── test_check_rust_cache.py         # Unit tests for the Rust cache drift check
+    ├── test_check_version_pins.py       # Unit tests for the pin comment check
+    ├── test_prune_rust_caches.py        # Unit tests for Rust cache pruning
     ├── test_release.py                  # Unit tests for release orchestration & rollback
     ├── test_release_git.py              # Integration tests against real git, uv, and cargo
     ├── test_restore_cargo_input_times.py # Unit tests for macOS Rust cache mtime restoration
@@ -147,11 +158,61 @@ jobs:
       dry_run: ${{ github.event_name != 'push' }}
 ```
 
+### 5. Rust Cache Pruner (`prune-rust-caches.yml`)
+
+Every push to the default branch saves Rust caches under new keys, and nothing deletes the old ones. Once a repository passes GitHub's 10 GB cache limit, GitHub evicts the least recently used entries, which can include the caches pull requests restore from. This workflow keeps only the newest cache per stream on the default branch and deletes the rest. A stream is one `rust-cache` key, job, OS and architecture, or one `macos-rust-cache` target and job. It leaves every other cache alone, such as pnpm or tool caches.
+
+Run it after the jobs that save Rust caches, on pushes to the default branch only. Grant the calling job `actions: write` and nothing else is needed. GitHub checks a called workflow's permissions when the run starts, even for jobs its `if` skips, so a workflow that in turn calls your CI workflow (a release workflow, say) must grant `actions: write` on that call too, or every run of it fails at startup.
+
+**Caller Workflow Usage:**
+
+```yaml
+jobs:
+  prune-rust-caches:
+    name: Prune superseded Rust caches
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: [test, smoke] # every job that saves a Rust cache
+    permissions:
+      actions: write
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@<commit-sha> # v1.2.0
+```
+
+To see what it would delete without deleting anything, run the script locally:
+
+```bash
+python3 scripts/prune_rust_caches.py --repo owner/name --dry-run
+```
+
 ---
 
 ## 🧩 Reusable Composite Actions & Renovate Presets
 
-- **macOS Rust build cache (`.github/actions/macos-rust-cache` + `.github/actions/macos-rust-cache-finish`)**: Caches full `target/`, `~/.cargo/registry/`, and `~/.cargo/git/` on macOS runners and restores timestamps of unchanged Cargo and Tauri inputs (including both gitignored and tracked `permissions/autogenerated/` directories) so Cargo reuses compiled workspace crates across runs.
+- **Rust dependency cache (`.github/actions/rust-cache`)**: Use this for every Rust job instead of calling `Swatinem/rust-cache` directly, so all repositories follow one cache policy. It wraps `Swatinem/rust-cache` with these defaults:
+  - `save: auto` saves only on the default branch, for the same reason as `macos-rust-cache-finish` below. Scheduled runs on the default branch save too. Set `save: 'true'` or `'false'` to override.
+  - `cache-on-failure: 'true'`, so a failing test run still leaves its compiled dependencies for the next run.
+  - `cache-all-crates: 'true'`, so tools installed with `cargo install` stay in the registry cache.
+  - `key` tells matrix jobs apart, such as the target triple. Swatinem already adds the job id, runner OS, architecture, Rust version and lockfile hash. Pass `workspaces` or `cache-directories` as you would to Swatinem.
+
+    ```yaml
+    - name: Cache Rust dependencies
+      uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@<commit-sha> # v1.2.0
+      with:
+        key: ${{ matrix.target }}
+    ```
+
+- **Rust cache drift check (`check-rust-cache` hook)**: Fails when a workflow or composite action calls `Swatinem/rust-cache`, or `actions/cache` with Cargo paths, instead of the shared actions. Add `# rust-cache: allow` to a `uses:` line to keep a step on purpose. It needs only Python 3 from the standard library.
+
+    ```yaml
+    - repo: https://github.com/JacksonFergusonDev/ci-cd-release-infrastructure
+      rev: v1.2.0
+      hooks:
+        - id: check-rust-cache
+        - id: check-version-pins
+    ```
+
+- **Pin comment check (`check-version-pins` hook)**: Fails when a `uses:` pinned to a commit SHA has no version comment, or a comment that names a branch such as `# main`. A branch comment passes zizmor's `ref-version-mismatch` audit only while the branch still points at that commit, so the workflow starts failing later, when the branch moves. Pin this repository's actions to a release, `@<commit-sha> # v1.2.0`, where the tag points at that exact commit. Add `# pin: allow` to a `uses:` line to keep a pin on purpose.
+
+- **macOS Rust build cache (`.github/actions/macos-rust-cache` + `.github/actions/macos-rust-cache-finish`)**: Caches full `target/`, `~/.cargo/registry/`, and `~/.cargo/git/` on macOS runners and restores timestamps of unchanged Cargo and Tauri inputs (including both gitignored and tracked `permissions/autogenerated/` directories) so Cargo reuses compiled workspace crates across runs. The key puts the toolchain before the runner image, so when GitHub updates the macOS image (about weekly) a run falls back to the previous image's build instead of compiling everything from source.
   - `macos-rust-cache` only restores. Pass its `key` and `cache-hit` outputs to `macos-rust-cache-finish`, which saves the cache after the build. Its `save` input defaults to `auto`, which saves only on the repository's default branch: caches saved from a pull request are readable only by that pull request, and GitHub evicts the least recently used entries beyond 10 GB per repository, so per-PR saves push out the default branch's cache that every PR restores from. Set `save: 'true'` or `'false'` to override.
 
     ```yaml
@@ -171,7 +232,7 @@ jobs:
         cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
     ```
 
-- **Renovate presets (`default.json`, `tauri-rust.json`)**: Extend `github>JacksonFergusonDev/ci-cd-release-infrastructure` for base policies or `github>JacksonFergusonDev/ci-cd-release-infrastructure:tauri-rust` for Tauri + Cargo workspaces (including grouped Rust/Tauri/frontend updates and synced `rust-toolchain.toml` + workflow Rust versions).
+- **Renovate presets (`default.json`, `rust.json`, `tauri-rust.json`)**: Extend `github>JacksonFergusonDev/ci-cd-release-infrastructure` for base policies, `github>JacksonFergusonDev/ci-cd-release-infrastructure:rust` for Cargo workspaces (grouped Rust updates and synced `rust-toolchain.toml` + workflow Rust versions), or `github>JacksonFergusonDev/ci-cd-release-infrastructure:tauri-rust` for Tauri apps, which adds grouped Tauri and frontend updates. The base preset groups updates to this repository's actions and workflows into one PR, so every caller moves to a new release together.
 
 ### Testing Workflow Changes
 
