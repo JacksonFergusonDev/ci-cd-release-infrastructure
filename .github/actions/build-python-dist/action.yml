@@ -1,0 +1,72 @@
+name: Build a maturin wheel or sdist
+description: >-
+  Build one PyPI wheel for a Rust target with maturin, or the sdist, and upload it as
+  a workflow artifact named wheels-<target> (or wheels-sdist). Run it in the same
+  matrix from rust-release-matrix as build-rust-binary. Linux wheels are built in a
+  manylinux container; macOS x86_64 wheels are cross-compiled on Apple silicon. The
+  Rust release is pinned, because runner images can ship an older compiler than the
+  crate needs.
+
+inputs:
+  target:
+    description: Rust target triple to build a wheel for, or `sdist`
+    required: true
+  toolchain:
+    description: Rust release to build with, such as 1.100.0
+    required: false
+    default: ''
+  args:
+    description: Extra maturin arguments, such as `--auditwheel skip`
+    required: false
+    default: ''
+  before-script-linux:
+    description: Script run inside the manylinux container before the build
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Choose the maturin target
+      id: target
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        TOOLCHAIN: ${{ inputs.toolchain }}
+      run: |
+        if [[ "$TARGET" != "sdist" && -z "$TOOLCHAIN" ]]; then
+          echo "::error::Set toolchain for wheel builds; runner images ship whatever Rust they happen to have."
+          exit 1
+        fi
+        case "$TARGET" in
+          *-unknown-linux-gnu) maturin_target="${TARGET%%-*}"; manylinux=auto ;;
+          *) maturin_target="$TARGET"; manylinux=off ;;
+        esac
+        {
+          echo "target=${maturin_target}"
+          echo "manylinux=${manylinux}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Build the sdist
+      if: inputs.target == 'sdist'
+      uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+      with:
+        command: sdist
+        args: --out dist
+
+    - name: Build the wheel
+      if: inputs.target != 'sdist'
+      uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+      with:
+        target: ${{ steps.target.outputs.target }}
+        manylinux: ${{ steps.target.outputs.manylinux }}
+        rust-toolchain: ${{ inputs.toolchain }}
+        args: --release --out dist ${{ inputs.args }}
+        before-script-linux: ${{ inputs.before-script-linux }}
+
+    - name: Upload the distribution
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: wheels-${{ inputs.target }}
+        path: dist/*
+        if-no-files-found: error

@@ -134,6 +134,34 @@ def test_check_errors(tmp_path: Path) -> None:
         rel.check("v0.1.0", paths)
 
 
+def test_check_skip_notes_needs_only_manifests(tmp_path: Path) -> None:
+    paths = rel.ReleasePaths.from_args(
+        _write_repo(tmp_path, version="0.1.0").root,
+        package_json="",
+        tauri_conf="",
+    )
+    paths.changelog.unlink()
+    assert rel.check("v0.1.0", paths, require_notes=False) == "0.1.0"
+    with pytest.raises(rel.ReleaseError, match="doesn't match"):
+        rel.check("v0.2.0", paths, require_notes=False)
+    assert (
+        rel.main(
+            [
+                "--root",
+                str(tmp_path),
+                "--package-json",
+                "",
+                "--tauri-conf",
+                "",
+                "check",
+                "--skip-notes",
+                "v0.1.0",
+            ]
+        )
+        == 0
+    )
+
+
 def test_missing_manifest_version_fields(tmp_path: Path) -> None:
     paths = _write_repo(tmp_path)
     paths.cargo_toml.write_text("[workspace]\n", encoding="utf-8")

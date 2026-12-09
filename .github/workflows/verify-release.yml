@@ -38,6 +38,21 @@ on:
         required: false
         type: string
         default: notes
+      notes_source:
+        description: "Where the notes come from: changelog (CHANGELOG.md section) or git-cliff (generated from commits)"
+        required: false
+        type: string
+        default: changelog
+      targets:
+        description: Comma-separated Rust target triples; when set, the matrix output holds their release build matrix
+        required: false
+        type: string
+        default: ''
+      macos_runner:
+        description: Apple silicon runner for both macOS targets in the matrix
+        required: false
+        type: string
+        default: macos-15
     outputs:
       version:
         description: Normalized semantic version without leading v
@@ -45,6 +60,9 @@ on:
       prerelease:
         description: "'true' if version is a prerelease, else 'false'"
         value: ${{ jobs.verify.outputs.prerelease }}
+      matrix:
+        description: Release build matrix for `targets` (see the rust-release-matrix action), or empty
+        value: ${{ jobs.verify.outputs.matrix }}
 
 permissions:
   contents: read
@@ -59,10 +77,13 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
       prerelease: ${{ steps.check.outputs.prerelease }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # git-cliff needs the full history and tags to find this release's commits.
+          fetch-depth: ${{ inputs.notes_source == 'git-cliff' && '0' || '1' }}
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -81,6 +102,15 @@ jobs:
           package_json: ${{ inputs.package_json }}
           tauri_conf: ${{ inputs.tauri_conf }}
           changelog: ${{ inputs.changelog }}
+          notes_source: ${{ inputs.notes_source }}
+
+      - name: Build the release matrix
+        id: matrix
+        if: inputs.targets != ''
+        uses: $/.github/actions/rust-release-matrix
+        with:
+          targets: ${{ inputs.targets }}
+          macos-runner: ${{ inputs.macos_runner }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

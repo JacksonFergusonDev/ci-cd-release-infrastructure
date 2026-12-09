@@ -1,0 +1,36 @@
+name: Rust release matrix
+description: >-
+  Turn a list of Rust target triples into a release build matrix, choosing each
+  target's runner in one place. x86_64-apple-darwin is cross-compiled on the Apple
+  silicon runner, because Intel macOS runners queue for half an hour or more.
+
+inputs:
+  targets:
+    description: Comma- or newline-separated target triples
+    required: true
+  macos-runner:
+    description: Apple silicon runner for both macOS targets
+    required: false
+    default: macos-15
+
+outputs:
+  matrix:
+    description: >-
+      JSON `{"include": [...]}` with target, os, platform, arch (x64/arm64),
+      archive (tar.gz/zip), ext ('' or .exe) and cross ('true' for
+      x86_64-apple-darwin), to pass to fromJSON in a job's matrix
+    value: ${{ steps.matrix.outputs.matrix }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build the release matrix
+      id: matrix
+      shell: bash
+      env:
+        TARGETS: ${{ inputs.targets }}
+        MACOS_RUNNER: ${{ inputs.macos-runner }}
+      run: |
+        matrix="$(python3 "$GITHUB_ACTION_PATH/../../../scripts/rust_release_matrix.py" "$TARGETS" --macos-runner "$MACOS_RUNNER")"
+        echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+        echo "$matrix" | python3 -m json.tool
