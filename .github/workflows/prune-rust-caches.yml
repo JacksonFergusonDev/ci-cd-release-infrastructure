@@ -14,8 +14,9 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: read
+# A called workflow may not ask for more than its caller grants, so ask for
+# nothing here; the job requests only the actions: write it needs.
+permissions: {}
 
 jobs:
   prune:

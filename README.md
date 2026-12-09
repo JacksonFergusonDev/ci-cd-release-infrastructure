@@ -160,7 +160,7 @@ jobs:
 
 Every push to the default branch saves Rust caches under new keys, and nothing deletes the old ones. Once a repository passes GitHub's 10 GB cache limit, GitHub evicts the least recently used entries, which can include the caches pull requests restore from. This workflow keeps only the newest cache per stream on the default branch and deletes the rest. A stream is one `rust-cache` key, job, OS and architecture, or one `macos-rust-cache` target and job. It leaves every other cache alone, such as pnpm or tool caches.
 
-Run it after the jobs that save Rust caches, on pushes to the default branch only. The job needs `actions: write`.
+Run it after the jobs that save Rust caches, on pushes to the default branch only. Grant the calling job `actions: write` and nothing else is needed. GitHub checks a called workflow's permissions when the run starts, even for jobs its `if` skips, so a workflow that in turn calls your CI workflow (a release workflow, say) must grant `actions: write` on that call too, or every run of it fails at startup.
 
 **Caller Workflow Usage:**
 
