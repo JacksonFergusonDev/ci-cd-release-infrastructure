@@ -29,6 +29,10 @@ def cache(id_: int, key: str, created: str, size: int = 100) -> Cache:
             f"{MACOS_TARGET}-20261130.0572.1-202611090ef1-2943e7e6-c8495950",
             MACOS_TARGET,
         ),
+        (
+            "macos-target-v2-x86_64-apple-darwin-webview-202611090ef1-20261207.0585.1-2943e7e6-c8495950",
+            "macos-target-v2-x86_64-apple-darwin-webview",
+        ),
         ("node-cache-Linux-arm64-pnpm-6bc3b6a8", None),
         ("actionlint-1.7.12-Linux-ARM64", None),
         ("kepubify-v4.0.4-aarch64-apple-darwin-6467d444", None),
@@ -51,6 +55,17 @@ def test_keeps_newest_per_group_and_ignores_other_caches() -> None:
     ]
 
     assert sorted(c.id for c in prune.superseded(caches)) == [1, 3, 5]
+
+
+def test_new_image_supersedes_the_old_one_in_v2() -> None:
+    v2 = "macos-target-v2-aarch64-apple-darwin-native-202611090ef1"
+    caches = [
+        cache(1, f"{v2}-20261130.0572.1-lock-tree1", "2026-12-01"),
+        cache(2, f"{v2}-20261207.0585.1-lock-tree2", "2026-12-08"),
+        cache(3, f"{MACOS_TARGET}-20261130.0572.1-x-y-z", "2026-12-01"),
+    ]
+
+    assert [c.id for c in prune.superseded(caches)] == [1]
 
 
 def test_toolchain_change_supersedes_the_old_environment_hash() -> None:

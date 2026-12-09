@@ -43,9 +43,20 @@ runs:
         RUST_VERSION: ${{ inputs.rust-version }}
         RUST_TARGET: ${{ inputs.target }}
       run: |
+        # The toolchain comes before the runner image so that a new image can
+        # fall back to the previous image's build. GitHub updates macOS images
+        # about weekly, and a key that required the same image made every
+        # update a full rebuild, on main and on every pull request until main
+        # saved again. Cargo's fingerprints still catch toolchain changes;
+        # Swatinem/rust-cache never keys on the image either.
         image_version="${ImageVersion:-unknown}"
-        environment="macos-target-v1-$RUST_TARGET-$GITHUB_JOB-$image_version-$RUST_VERSION-"
+        toolchain="macos-target-v2-$RUST_TARGET-$GITHUB_JOB-$RUST_VERSION-"
+        environment="$toolchain$image_version-"
+        echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
         echo "environment=$environment" >> "$GITHUB_OUTPUT"
+        # Transitional: v1 keys put the image first. Remove after v1 caches
+        # have expired (GitHub drops caches unused for 7 days).
+        echo "legacy=macos-target-v1-$RUST_TARGET-$GITHUB_JOB-" >> "$GITHUB_OUTPUT"
         echo "prefix=$environment$(git hash-object Cargo.lock)-" >> "$GITHUB_OUTPUT"
         echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
 
@@ -63,11 +74,14 @@ runs:
           ~/.cargo/registry/
           ~/.cargo/git/
         key: ${{ steps.key.outputs.prefix }}${{ steps.key.outputs.tree }}
-        # Prefer the same lockfile. After dependency or version changes,
-        # Cargo can still reuse crates with matching fingerprints.
+        # Prefer the same image and lockfile, then the same image, then the
+        # same toolchain on any image. After dependency, version or image
+        # changes, Cargo still reuses crates with matching fingerprints.
         restore-keys: |
           ${{ steps.key.outputs.prefix }}
           ${{ steps.key.outputs.environment }}
+          ${{ steps.key.outputs.toolchain }}
+          ${{ steps.key.outputs.legacy }}
 
     - name: Restore dependency cache on a full cache miss
       if: inputs.seed-rust-cache == 'true' && steps.target.outputs.cache-hit == ''

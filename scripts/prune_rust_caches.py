@@ -3,7 +3,7 @@
 
 Every push to the default branch saves Rust caches under new keys: the
 Swatinem/rust-cache key ends in hashes of the Rust environment and lockfiles,
-and the macos-rust-cache key ends in the runner image, toolchain, lockfile and
+and the macos-rust-cache key ends in the toolchain, runner image, lockfile and
 source tree. Nothing deletes the old entries, so GitHub evicts least recently
 used caches once a repository passes 10 GB, which can push out the newest
 caches that pull requests restore from.
@@ -29,8 +29,9 @@ from dataclasses import dataclass
 
 # v0-rust-<key>-<job>-<OS>-<arch>-<environment hash>-<lockfile hash>
 SWATINEM = re.compile(r"^(v\d+-rust-.+)-[0-9a-f]{8}-[0-9a-f]{8}$")
-# macos-target-v1-<target>-<job>-<image version>-<toolchain>-<lockfile>-<tree>
-MACOS = re.compile(r"^(macos-target-v\d+-.+?)-\d{8}\.")
+# macos-target-v2-<target>-<job>-<toolchain>-<image version>-<lockfile>-<tree>
+# (v1 had the image before the toolchain). Both start with 8 date digits.
+MACOS = re.compile(r"^(macos-target-v\d+-.+?)-\d{8}")
 
 
 @dataclass(frozen=True)
