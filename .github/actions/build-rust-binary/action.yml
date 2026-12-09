@@ -102,71 +102,14 @@ runs:
         CROSS: ${{ steps.toolchain.outputs.cross }}
         ARTIFACT_TEMPLATE: ${{ inputs.artifact-name }}
       run: |
-        ext=""
-        format="tar.gz"
-        if [[ "$TARGET" == *-windows-* ]]; then ext=".exe"; format="zip"; fi
-        bin="target/${TARGET}/release/${BINARY}${ext}"
-        [[ -f "$bin" ]] || { echo "::error::cargo didn't produce ${bin}"; exit 1; }
-
-        check_version() {
-          local out
-          out="$("$@" --version)" || { echo "::error::${BINARY} --version failed"; return 1; }
-          echo "$out"
-          grep -qF "$VERSION" <<< "$out" || { echo "::error::${BINARY} --version doesn't name ${VERSION}"; return 1; }
-        }
-        if [[ "$CROSS" == "true" ]]; then
-          file "$bin" | tee /dev/stderr | grep -qF "Mach-O 64-bit executable x86_64" \
-            || { echo "::error::${bin} isn't an x86_64 executable"; exit 1; }
-          if arch -x86_64 /usr/bin/true 2>/dev/null; then
-            check_version arch -x86_64 "$bin"
-          else
-            echo "::notice::Rosetta isn't installed on this runner, so the x86_64 binary's version wasn't run."
-          fi
-        else
-          check_version "$bin"
-        fi
-
-        name="${TEMPLATE//\{binary\}/$BINARY}"
-        name="${name//\{version\}/$VERSION}"
-        name="${name//\{target\}/$TARGET}"
-        archive="${name}.${format}"
-
-        # Relative to the workspace, so Git Bash and PowerShell agree on the paths.
-        stage=".release-stage/${TARGET}"
-        out=".release-out/${TARGET}"
-        rm -rf "$stage" "$out"
-        mkdir -p "$stage" "$out"
-        cp "$bin" "$stage/"
-        entries=("${BINARY}${ext}")
-        while IFS= read -r line; do
-          line="${line#"${line%%[![:space:]]*}"}"
-          line="${line%"${line##*[![:space:]]}"}"
-          [[ -z "$line" ]] && continue
-          src="${line%%=*}"
-          dest="$(basename "$src")"
-          if [[ "$line" == *=* ]]; then dest="${line#*=}"; fi
-          [[ -f "$src" ]] || { echo "::error::extra file ${src} doesn't exist"; exit 1; }
-          cp "$src" "$stage/$dest"
-          entries+=("$dest")
-        done <<< "$EXTRA_FILES"
-
-        if [[ "$format" == "zip" ]]; then
-          # PowerShell resolves this against the stage directory, two levels down.
-          zip_path="../../${out}/${archive}"
-          (cd "$stage" && ZIP_PATH="$zip_path" pwsh -NoProfile -Command '$ErrorActionPreference = "Stop"; Compress-Archive -Path $args -DestinationPath $env:ZIP_PATH' "${entries[@]}")
-        else
-          tar -czf "$out/$archive" -C "$stage" "${entries[@]}"
-        fi
-        if command -v sha256sum >/dev/null 2>&1; then
-          (cd "$out" && sha256sum "$archive" > "${archive}.sha256")
-        else
-          (cd "$out" && shasum -a 256 "$archive" > "${archive}.sha256")
-        fi
-        cat "$out/${archive}.sha256"
-        echo "archive=${archive}" >> "$GITHUB_OUTPUT"
-        echo "dir=${out}" >> "$GITHUB_OUTPUT"
-        artifact="${ARTIFACT_TEMPLATE//\{target\}/$TARGET}"
-        echo "artifact=${artifact}" >> "$GITHUB_OUTPUT"
+        # Windows runners name the interpreter python; the others also have python3.
+        python="$(command -v python3 || command -v python)" \
+          || { echo "::error::this runner has no Python"; exit 1; }
+        args=(--target "$TARGET" --binary "$BINARY" --version "$VERSION"
+          --template "$TEMPLATE" --extra-files "$EXTRA_FILES"
+          --artifact-template "$ARTIFACT_TEMPLATE")
+        if [[ "$CROSS" == "true" ]]; then args+=(--cross); fi
+        "$python" "$GITHUB_ACTION_PATH/../../../scripts/package_rust_binary.py" "${args[@]}"
 
     - name: Upload the archive
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

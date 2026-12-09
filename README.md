@@ -50,6 +50,7 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 │   ├── _brew_utils.py               # Shared PyPI querying and Homebrew splicing logic
 │   ├── check_rust_cache.py          # Drift check behind the check-rust-cache hook
 │   ├── check_version_pins.py        # Pin comment check behind the check-version-pins hook
+│   ├── package_rust_binary.py       # Checks and archives a release binary for build-rust-binary
 │   ├── prune_rust_caches.py         # Deletes superseded Rust caches on one ref
 │   ├── release.py                   # Turnkey atomic release orchestrator (uv & Cargo)
 │   ├── restore_cargo_input_times.py # Cargo/Tauri input mtime restorer for macOS caches
@@ -62,6 +63,7 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
     ├── test_brew_utils.py               # Unit tests for shared Homebrew utilities
     ├── test_check_rust_cache.py         # Unit tests for the Rust cache drift check
     ├── test_check_version_pins.py       # Unit tests for the pin comment check
+    ├── test_package_rust_binary.py      # Unit tests for release binary packaging
     ├── test_prune_rust_caches.py        # Unit tests for Rust cache pruning
     ├── test_release.py                  # Unit tests for release orchestration & rollback
     ├── test_release_git.py              # Integration tests against real git, uv, and cargo
