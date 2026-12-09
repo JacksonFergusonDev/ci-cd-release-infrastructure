@@ -1,0 +1,225 @@
+name: Self-test
+
+# Runs this repository's release actions and workflows on the runners the
+# consumer repositories use, against a tiny fixture crate, so a change that
+# breaks a platform fails here instead of in four release workflows. Nothing
+# is published: the draft release and Homebrew steps run in dry-run or render
+# mode only.
+
+on:
+  pull_request:
+    branches: [ "main" ]
+    paths: &paths
+      - ".github/actions/**"
+      - ".github/workflows/**"
+      - "scripts/**"
+      - "tests/fixtures/**"
+      - "tests/selftest_archives.py"
+  push:
+    branches: [ "main" ]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selftest-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FIXTURE: tests/fixtures/hello-rs
+  BINARY: selftest-hello
+  TARGETS: aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
+
+jobs:
+  scripts:
+    name: Scripts / ${{ matrix.os }}
+    # The actions run these scripts with whatever Python the runner has, not uv's.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Run each action script with the runner's own Python
+        shell: bash
+        run: |
+          python="$(command -v python3 || command -v python)"
+          "$python" --version
+          for script in package_rust_binary release_files rust_release_matrix prune_rust_caches restore_cargo_input_times; do
+            "$python" "scripts/${script}.py" --help > /dev/null
+            echo "scripts/${script}.py runs"
+          done
+          "$python" scripts/rust_release_matrix.py "$TARGETS" | "$python" -m json.tool > /dev/null
+
+  pytest:
+    name: pytest / ${{ matrix.os }}
+    # CI runs the suite on Linux; the packaging and file scripts also run on these.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          python-version: "3.14"
+
+      - name: Run pytest
+        run: uv run --locked pytest
+
+  verify:
+    name: Verify (CHANGELOG notes)
+    uses: ./.github/workflows/verify-release.yml # zizmor: ignore[self-repository] actionlint only accepts ./ for workflow calls
+    with:
+      dry_run: true
+      cargo_toml: tests/fixtures/hello-rs/Cargo.toml
+      package_json: ''
+      tauri_conf: ''
+      changelog: tests/fixtures/hello-rs/CHANGELOG.md
+      targets: aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
+
+  verify-git-cliff:
+    name: Verify (git-cliff notes)
+    uses: ./.github/workflows/verify-release.yml # zizmor: ignore[self-repository] actionlint only accepts ./ for workflow calls
+    with:
+      dry_run: true
+      cargo_toml: tests/fixtures/hello-rs/Cargo.toml
+      package_json: ''
+      tauri_conf: ''
+      changelog: tests/fixtures/hello-rs/CHANGELOG.md
+      notes_source: git-cliff
+      artifact_name: notes-git-cliff
+
+  build:
+    name: Build / ${{ matrix.platform }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.verify.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      # The fixture is not at the repository root; keep its target directory there.
+      CARGO_TARGET_DIR: target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Restore the Rust cache without saving
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        uses: $/.github/actions/rust-cache
+        with:
+          save: 'false'
+          workspaces: tests/fixtures/hello-rs -> ../../../target
+
+      - name: Build and package the fixture
+        uses: $/.github/actions/build-rust-binary
+        with:
+          target: ${{ matrix.target }}
+          toolchain: 1.100.0
+          binary: selftest-hello
+          version: ${{ needs.verify.outputs.version }}
+          cargo-args: --manifest-path tests/fixtures/hello-rs/Cargo.toml
+          extra-files: |
+            LICENSE
+            README.md=readme.txt
+
+  release:
+    name: Check the archives and dry-run the release
+    needs: [verify, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Download the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bin-*
+          path: release
+          merge-multiple: true
+
+      - name: Download the notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+          path: release
+
+      - name: Check every archive's contents and checksum
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          python3 -m tests.selftest_archives release --binary "$BINARY" --version "$VERSION" \
+            --targets "$TARGETS" --extra LICENSE --extra readme.txt
+
+      - name: Dry-run the draft release
+        uses: $/.github/actions/create-draft-release
+        with:
+          tag: v${{ needs.verify.outputs.version }}
+          working-directory: release
+          notes-file: notes.md
+          dry-run: 'true'
+          files: |
+            selftest-hello-v*.tar.gz
+            selftest-hello-v*.tar.gz.sha256
+            selftest-hello-v*.zip
+            selftest-hello-v*.zip.sha256
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          python-version: "3.14"
+
+      - name: Render the Homebrew formula and check its Ruby
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          tap="$RUNNER_TEMP/tap"
+          mkdir -p "$tap/Formula"
+          PYTHONPATH="$PWD" uv run --no-project scripts/update_homebrew_binary.py \
+            --version "$VERSION" --repository "$GITHUB_REPOSITORY" \
+            --formula-path "Formula/${BINARY}.rb" --tap-dir "$tap" --artifacts-dir release \
+            --archive-template "${BINARY}-v{version}-{target}.tar.gz" \
+            --targets aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu \
+            --desc "Release self-test" --license MIT
+          formula="$tap/Formula/${BINARY}.rb"
+          cat "$formula"
+          ruby -c "$formula"
+          for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            sha="$(cut -d' ' -f1 "release/${BINARY}-v${VERSION}-${target}.tar.gz.sha256")"
+            grep -qF "$sha" "$formula" || { echo "::error::The formula lacks ${target}'s checksum"; exit 1; }
+          done
+
+  prune-dry-run:
+    name: Prune caches (dry run)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: List what would be pruned on the default branch
+        uses: $/.github/actions/prune-rust-caches
+        with:
+          dry-run: 'true'

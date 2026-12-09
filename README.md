@@ -38,6 +38,7 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 │   └── workflows/
 │       ├── ci.yml                     # Internal verification pipeline
 │       ├── prune-rust-caches.yml      # Reusable cleanup of superseded Rust caches
+│       ├── selftest.yml               # Runs the release actions on every platform against a fixture crate
 │       ├── update-homebrew.yml        # Reusable workflow for PyPI-published packages
 │       ├── update-homebrew-binary.yml # Reusable workflow for prebuilt-binary releases
 │       ├── update-homebrew-local.yml  # Reusable workflow using caller repository manifests
@@ -61,7 +62,9 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 │   ├── update_homebrew_binary.py    # Prebuilt-binary Homebrew formula renderer & splicer
 │   └── update_homebrew_local.py     # Manifest-based Homebrew formula dependency splicing
 └── tests/
+    ├── fixtures/hello-rs/               # Dependency-free crate the self-test builds and releases
     ├── action_harness.py                # Runs an action's inline bash step with stubbed tools
+    ├── selftest_archives.py             # Checks the self-test's archives and checksums
     ├── test_action_steps.py             # Tests for the actions' inline bash steps
     ├── test_brew_utils.py               # Unit tests for shared Homebrew utilities
     ├── test_check_rust_cache.py         # Unit tests for the Rust cache drift check
@@ -357,6 +360,14 @@ jobs:
 ```
 
 Because the scripts resolve to the workflow's own commit, this runs the branch's scripts as well as its workflow.
+
+### Testing the release actions
+
+Changes here reach four release workflows, so three layers check them before a tag:
+
+- `uv run pytest` (pre-push and CI) runs the scripts' unit tests, `tests/test_contracts.py`, which checks every call of an action or reusable workflow (including the README's examples) passes declared inputs and reads outputs that exist, and `tests/test_action_steps.py`, which runs the actions' inline bash steps with stubbed tools.
+- `selftest.yml` runs on pull requests that touch actions, workflows or scripts. It builds `tests/fixtures/hello-rs` for all six release targets with `build-rust-binary`, checks every archive, dry-runs `verify-release.yml` (CHANGELOG and git-cliff notes) and `create-draft-release`, renders a Homebrew formula from the archives, and runs the action scripts with each runner's own Python and the test suite on macOS and Windows.
+- A consumer's release dry run, pinned to the branch with `# pin: allow`, covers what only a real release exercises.
 
 ---
 
