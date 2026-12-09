@@ -6,3 +6,12 @@
   entry: scripts/check_rust_cache.py
   language: script
   files: ^\.github/(workflows/[^/]+\.ya?ml|actions/.+/action\.ya?ml)$
+
+- id: check-version-pins
+  name: check pinned actions name a version
+  description: >-
+    Fail when a uses: line pinned to a commit SHA has no version comment or
+    names a branch, such as '# main', which goes stale when the branch moves.
+  entry: scripts/check_version_pins.py
+  language: script
+  files: ^\.github/(workflows/[^/]+\.ya?ml|actions/.+/action\.ya?ml)$
