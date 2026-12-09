@@ -53,6 +53,7 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 │   ├── package_rust_binary.py       # Checks and archives a release binary for build-rust-binary
 │   ├── prune_rust_caches.py         # Deletes superseded Rust caches on one ref
 │   ├── release.py                   # Turnkey atomic release orchestrator (uv & Cargo)
+│   ├── release_files.py             # Checks the files for create-draft-release
 │   ├── restore_cargo_input_times.py # Cargo/Tauri input mtime restorer for macOS caches
 │   ├── rust_release_matrix.py       # Target triple → runner, archive format and labels
 │   ├── tauri_release.py             # Multi-manifest + CHANGELOG release tool (Tauri & Cargo)
@@ -60,12 +61,16 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 │   ├── update_homebrew_binary.py    # Prebuilt-binary Homebrew formula renderer & splicer
 │   └── update_homebrew_local.py     # Manifest-based Homebrew formula dependency splicing
 └── tests/
+    ├── action_harness.py                # Runs an action's inline bash step with stubbed tools
+    ├── test_action_steps.py             # Tests for the actions' inline bash steps
     ├── test_brew_utils.py               # Unit tests for shared Homebrew utilities
     ├── test_check_rust_cache.py         # Unit tests for the Rust cache drift check
     ├── test_check_version_pins.py       # Unit tests for the pin comment check
+    ├── test_contracts.py                # Inputs and outputs line up across workflows, actions and README
     ├── test_package_rust_binary.py      # Unit tests for release binary packaging
     ├── test_prune_rust_caches.py        # Unit tests for Rust cache pruning
     ├── test_release.py                  # Unit tests for release orchestration & rollback
+    ├── test_release_files.py            # Unit tests for draft release file checks
     ├── test_release_git.py              # Integration tests against real git, uv, and cargo
     ├── test_restore_cargo_input_times.py # Unit tests for macOS Rust cache mtime restoration
     ├── test_rust_release_matrix.py      # Unit tests for the release build matrix
@@ -126,7 +131,7 @@ jobs:
 
 ### 3. Prebuilt Binary Homebrew Tap Updater (`update-homebrew-binary.yml`)
 
-Updates a Homebrew formula from prebuilt release archive artifacts (`.tar.gz` and/or `.sha256`) uploaded earlier in the caller's release workflow. Runs on `ubuntu-24.04-arm` and supports two modes:
+Updates a Homebrew formula from prebuilt release archive artifacts (`.tar.gz` and/or `.sha256`) uploaded earlier in the caller's release workflow. Runs on `ubuntu-26.04-arm` and supports two modes:
 
 - **Render mode** (`desc` set): generates a complete, `brew style`-clean prebuilt-binary formula (`on_macos` / `on_linux` + `on_arm` / `on_intel`, or macOS-only `Hardware::CPU.arm?`) with optional `head do` Cargo builds.
 - **Splice mode** (`desc` omitted): updates `version` and each target's `url` and `sha256` in place inside an existing tap formula, preserving custom `head`, `install`, and `test` blocks.

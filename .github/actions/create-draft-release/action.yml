@@ -58,49 +58,13 @@ runs:
         FILES: ${{ inputs.files }}
         NOTES_FILE: ${{ inputs.notes-file }}
       run: |
-        shopt -s nullglob
-        [[ -s "$NOTES_FILE" ]] || { echo "::error::The notes file ${NOTES_FILE} is missing or empty"; exit 1; }
-        status=0
-        found=()
-        while IFS= read -r pattern; do
-          pattern="${pattern#"${pattern%%[![:space:]]*}"}"
-          pattern="${pattern%"${pattern##*[![:space:]]}"}"
-          [[ -z "$pattern" ]] && continue
-          # Word splitting is off; only the glob expands.
-          # shellcheck disable=SC2206
-          matches=($pattern)
-          if (( ${#matches[@]} == 0 )); then
-            echo "::error::No release file matches ${pattern}"
-            status=1
-          fi
-          for file in "${matches[@]}"; do
-            if [[ ! -s "$file" ]]; then
-              echo "::error::Release file ${file} is empty"
-              status=1
-            fi
-            found+=("$file")
-          done
-        done <<< "$FILES"
-        (( status == 0 )) || exit 1
-        (( ${#found[@]} > 0 )) || { echo "::error::No release files given"; exit 1; }
-
+        python="$(command -v python3 || command -v python)" \
+          || { echo "::error::this runner has no Python"; exit 1; }
         list="$RUNNER_TEMP/draft-release-files.txt"
         subjects="$RUNNER_TEMP/draft-release-subjects.txt"
-        : > "$list"
-        : > "$subjects"
-        {
-          echo "### Release files"
-          echo
-        } >> "$GITHUB_STEP_SUMMARY"
-        while IFS= read -r file; do
-          echo "$file" >> "$list"
-          echo "- \`${file}\` ($(wc -c < "$file" | tr -d ' ') bytes)" >> "$GITHUB_STEP_SUMMARY"
-          case "$file" in
-            *.sha256 | *.sig | latest.json) ;;
-            *) echo "$(pwd)/${file}" >> "$subjects" ;;
-          esac
-        done < <(printf '%s\n' "${found[@]}" | sort -u)
-        ls -l "${found[@]}"
+        "$python" "$GITHUB_ACTION_PATH/../../../scripts/release_files.py" \
+          --files "$FILES" --notes-file "$NOTES_FILE" \
+          --list "$list" --subjects "$subjects" --summary "$GITHUB_STEP_SUMMARY"
         {
           echo "list=${list}"
           echo "subjects<<__SUBJECTS__"

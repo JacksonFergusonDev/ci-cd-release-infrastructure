@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -102,6 +103,16 @@ def has_rosetta(run: Runner = _run) -> bool:
         return False
 
 
+def names_version(output: str, version: str) -> bool:
+    """Whether `output` names `version` as a whole version, not part of a longer one.
+
+    `1.2.1` doesn't match `1.2.10`, `11.2.1` or `1.2.1-rc.1`, but a leading `v`
+    and trailing punctuation are fine.
+    """
+    pattern = rf"(?<![\d.]){re.escape(version)}(?![\w+-]|\.\d)"
+    return re.search(pattern, output) is not None
+
+
 def check_version(command: Sequence[str], version: str, run: Runner = _run) -> str:
     """Run `command --version` and require it to name `version`."""
     try:
@@ -114,7 +125,7 @@ def check_version(command: Sequence[str], version: str, run: Runner = _run) -> s
         raise PackageError(
             f"{command[-1]} --version exited {result.returncode}: {detail}"
         )
-    if version not in output:
+    if not names_version(output, version):
         raise PackageError(
             f"{command[-1]} --version printed {output!r}, which doesn't name {version}"
         )

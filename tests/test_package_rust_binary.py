@@ -149,6 +149,28 @@ def test_repackaging_replaces_the_previous_output(tmp_path: Path) -> None:
     assert not stale.exists()
 
 
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ("tool 1.2.1", True),
+        ("tool v1.2.1 (abc123 2026-12-09)", True),
+        ("tool 1.2.1.", True),
+        ("tool 1.2.10", False),
+        ("tool 11.2.1", False),
+        ("tool 1.2.1-rc.1", False),
+        ("tool 1.2.1+build", False),
+        ("tool 1.2.1.4", False),
+        ("tool 1x2y1", False),
+    ],
+)
+def test_names_version_matches_whole_versions_only(output: str, expected: bool) -> None:
+    assert p.names_version(output, "1.2.1") is expected
+
+
+def test_names_version_accepts_a_prerelease_version() -> None:
+    assert p.names_version("tool 1.2.1-rc.1", "1.2.1-rc.1")
+
+
 def test_version_mismatch_fails(tmp_path: Path) -> None:
     make_build(tmp_path, "aarch64-apple-darwin")
     with pytest.raises(p.PackageError, match=r"doesn't name 1\.2\.3"):
