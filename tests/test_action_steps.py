@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
 
+from scripts import prune_rust_caches as prune
 from tests.action_harness import ACTIONS_DIR, StepResult, parse_outputs, run_step
 
 pytestmark = pytest.mark.skipif(
@@ -299,3 +302,118 @@ def test_create_draft_release_file_step_fails_on_a_missing_file(tmp_path: Path) 
     )
     assert result.returncode == 1
     assert "::error::No release file matches *.zip" in result.stderr
+
+
+# --- macos-rust-cache: keys the pruner can group ---------------------------
+
+
+def _macos_cache_key(
+    tmp_path: Path, *, image: str, rust: str, job: str = "build"
+) -> dict[str, str]:
+    repo = tmp_path / f"repo-{image}-{rust}-{job}"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "Cargo.lock").write_text("version = 4\n")
+    subprocess.run(["git", "-C", str(repo), "add", "Cargo.lock"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "init",
+        ],
+        check=True,
+    )
+    result = run_step(
+        "macos-rust-cache",
+        "key",
+        tmp_path / f"run-{image}-{rust}-{job}",
+        env={
+            "RUST_VERSION": rust,
+            "RUST_TARGET": "aarch64-apple-darwin",
+            "GITHUB_JOB": job,
+            "ImageVersion": image,
+        },
+        cwd=repo,
+    )
+    assert result.returncode == 0, result.stderr
+    # The action's key output is prefix + tree.
+    return {**result.outputs, "key": result.outputs["prefix"] + result.outputs["tree"]}
+
+
+def test_macos_cache_keys_group_by_toolchain_across_runner_images(
+    tmp_path: Path,
+) -> None:
+    old = _macos_cache_key(tmp_path, image="20261201.1", rust="1.100.0")
+    new = _macos_cache_key(tmp_path, image="20261208.2", rust="1.100.0")
+    assert (
+        prune.group_of(old["key"])
+        == prune.group_of(new["key"])
+        == old["toolchain"].rstrip("-")
+    )
+    # Restoring falls back from the exact key to the same toolchain on any image.
+    assert new["key"].startswith(new["prefix"])
+    assert new["prefix"].startswith(new["environment"])
+    assert new["environment"].startswith(new["toolchain"])
+
+
+def test_macos_cache_keys_for_another_toolchain_or_job_are_kept_apart(
+    tmp_path: Path,
+) -> None:
+    base = _macos_cache_key(tmp_path, image="20261201.1", rust="1.100.0")
+    toolchain = _macos_cache_key(tmp_path, image="20261201.1", rust="1.101.0")
+    job = _macos_cache_key(tmp_path, image="20261201.1", rust="1.100.0", job="test")
+    groups = {prune.group_of(key["key"]) for key in (base, toolchain, job)}
+    assert len(groups) == 3
+    assert None not in groups
+
+
+# --- shellcheck on every action's bash steps -------------------------------
+# actionlint runs shellcheck on workflow run: blocks but never reads action.yml.
+# Steps get their variables from env:, so unassigned-variable checks don't apply.
+
+
+def _bash_steps() -> list[tuple[str, str]]:
+    steps = []
+    for path in sorted(ACTIONS_DIR.glob("*/action.yml")):
+        for index, step in enumerate(
+            yaml.safe_load(path.read_text(encoding="utf-8"))["runs"]["steps"]
+        ):
+            if "run" in step and step.get("shell") == "bash":
+                steps.append(
+                    (
+                        f"{path.parent.name}:{step.get('id') or step.get('name') or index}",
+                        step["run"],
+                    )
+                )
+    return steps
+
+
+@pytest.mark.skipif(
+    shutil.which("shellcheck") is None,
+    reason="shellcheck isn't installed (uv sync installs it)",
+)
+@pytest.mark.parametrize(
+    ("where", "script"), _bash_steps(), ids=[where for where, _ in _bash_steps()]
+)
+def test_action_bash_steps_pass_shellcheck(where: str, script: str) -> None:
+    result = subprocess.run(
+        [
+            "shellcheck",
+            "--shell=bash",
+            "--severity=style",
+            "--exclude=SC2129,SC2153,SC2154",
+            "-",
+        ],
+        input=script,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, f"{where}:\n{result.stdout}"
