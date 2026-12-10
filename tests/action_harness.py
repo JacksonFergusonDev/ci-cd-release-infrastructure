@@ -36,6 +36,8 @@ class StepResult:
     stdout: str
     stderr: str
     outputs: dict[str, str]
+    env: dict[str, str]
+    path: list[str]
     summary: str
     calls: dict[str, list[str]]
 
@@ -79,10 +81,13 @@ def run_step(
     env: dict[str, str] | None = None,
     stubs: dict[str, str] | None = None,
     cwd: Path | None = None,
+    isolated_path: bool = False,
 ) -> StepResult:
     """Run one bash step of `action` and return what it did.
 
     `stubs` maps a command name to a bash body run after its arguments are logged.
+    `isolated_path` leaves only the stubs and the system directories on PATH, so
+    tools installed on this machine (rustup, say) are hidden.
     """
     step = load_step(action, step_id)
     script = step["run"]
@@ -100,13 +105,23 @@ def run_step(
         stub.chmod(0o755)
     output_file = work / "github_output"
     summary_file = work / "step_summary"
-    output_file.touch()
-    summary_file.touch()
+    env_file = work / "github_env"
+    path_file = work / "github_path"
+    for file in (output_file, summary_file, env_file, path_file):
+        file.touch()
     full_env = {
-        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "PATH": os.pathsep.join(
+            [str(bin_dir), "/usr/bin", "/bin"]
+            if isolated_path
+            else [str(bin_dir), os.environ["PATH"]]
+        ),
         "HOME": str(work),
         "GITHUB_OUTPUT": str(output_file),
         "GITHUB_STEP_SUMMARY": str(summary_file),
+        "GITHUB_ENV": str(env_file),
+        "GITHUB_PATH": str(path_file),
+        "RUNNER_OS": "Linux",
+        "RUNNER_ARCH": "X64",
         "GITHUB_ACTION_PATH": str(ACTIONS_DIR / action),
         "GITHUB_REPOSITORY": "owner/repo",
         "GITHUB_REF": "refs/heads/main",
@@ -134,6 +149,8 @@ def run_step(
         stdout=result.stdout,
         stderr=result.stderr,
         outputs=parse_outputs(output_file.read_text(encoding="utf-8")),
+        env=parse_outputs(env_file.read_text(encoding="utf-8")),
+        path=path_file.read_text(encoding="utf-8").splitlines(),
         summary=summary_file.read_text(encoding="utf-8"),
         calls=calls,
     )
