@@ -1,4 +1,5 @@
-# GitHub hosts this runner. Remove the entry when actionlint recognizes the label.
+# GitHub hosts these runners. Remove entries when actionlint recognizes the labels.
 self-hosted-runner:
   labels:
+    - ubuntu-26.04
     - ubuntu-26.04-arm
