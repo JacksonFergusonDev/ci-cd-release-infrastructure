@@ -104,6 +104,39 @@ jobs:
       notes_source: git-cliff
       artifact_name: notes-git-cliff
 
+  toolchain:
+    name: Rust toolchain / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust with components
+        id: rust
+        uses: $/.github/actions/rust-toolchain
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy
+
+      - name: Check the toolchain, components and outputs
+        shell: bash
+        env:
+          CACHEKEY: ${{ steps.rust.outputs.cachekey }}
+          NAME: ${{ steps.rust.outputs.name }}
+        run: |
+          rustc --version | grep -F "rustc 1.100.0"
+          cargo fmt --version
+          cargo clippy --version
+          [[ "$NAME" == "1.100.0" ]] || { echo "::error::name output is '${NAME}'"; exit 1; }
+          [[ "$CACHEKEY" =~ ^20[0-9]{6}[0-9a-f]{4}$ ]] || { echo "::error::cachekey output is '${CACHEKEY}'"; exit 1; }
+          [[ "$CARGO_INCREMENTAL" == "0" ]] || { echo "::error::CARGO_INCREMENTAL is '${CARGO_INCREMENTAL:-}'"; exit 1; }
+
   build:
     name: Build / ${{ matrix.platform }}
     needs: verify

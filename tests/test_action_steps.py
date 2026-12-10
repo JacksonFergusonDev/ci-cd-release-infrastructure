@@ -417,3 +417,159 @@ def test_action_bash_steps_pass_shellcheck(where: str, script: str) -> None:
         check=False,
     )
     assert result.returncode == 0, f"{where}:\n{result.stdout}"
+
+
+# --- rust-toolchain: exact releases through rustup -------------------------
+
+_RUSTC_VV = """rustc 1.100.0 (6b00bc388 2026-11-26)
+binary: rustc
+commit-hash: 6b00bc3880198600130e1cf62b8f8a93494488cc
+commit-date: 2026-11-26
+host: aarch64-apple-darwin
+release: 1.100.0
+LLVM version: 21.1.2"""
+
+_RUST_STUBS = {
+    "rustup": "exit 0",
+    "rustc": f"cat <<'OUT'\n{_RUSTC_VV}\nOUT",
+    "sleep": "exit 0",
+}
+
+
+def _toolchain(
+    tmp_path: Path, toolchain: str, stubs: dict[str, str] | None = None, **env: str
+):
+    return run_step(
+        "rust-toolchain",
+        "install",
+        tmp_path,
+        env={"TOOLCHAIN": toolchain, **env},
+        stubs={**_RUST_STUBS, **(stubs or {})},
+    )
+
+
+def test_rust_toolchain_installs_targets_and_components_and_sets_the_default(
+    tmp_path: Path,
+) -> None:
+    result = _toolchain(
+        tmp_path,
+        "1.100.0",
+        TARGETS="aarch64-apple-darwin,x86_64-apple-darwin",
+        COMPONENTS="rustfmt, clippy",
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.calls["rustup"] == [
+        "toolchain install 1.100.0 --target aarch64-apple-darwin --target x86_64-apple-darwin"
+        " --component rustfmt --component clippy --profile minimal --no-self-update --force-non-host",
+        "default 1.100.0 --force-non-host",
+    ]
+    # The same formula as dtolnay/rust-toolchain, so existing cache keys stay valid.
+    assert result.outputs == {"cachekey": "202611266b00", "name": "1.100.0"}
+    assert result.env == {
+        "CARGO_HOME": f"{tmp_path}/harness-rust-toolchain-install/.cargo",
+        "CARGO_INCREMENTAL": "0",
+        "CARGO_TERM_COLOR": "always",
+    }
+
+
+def test_rust_toolchain_accepts_a_host_triple_and_keeps_preset_cargo_env(
+    tmp_path: Path,
+) -> None:
+    result = _toolchain(
+        tmp_path,
+        "1.100.0-x86_64-pc-windows-msvc",
+        CARGO_HOME="/opt/cargo",
+        CARGO_INCREMENTAL="1",
+        CARGO_TERM_COLOR="never",
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.calls["rustup"][0].startswith(
+        "toolchain install 1.100.0-x86_64-pc-windows-msvc --profile minimal"
+    )
+    assert result.env == {}
+
+
+@pytest.mark.parametrize(
+    "toolchain",
+    [
+        "",
+        "stable",
+        "nightly",
+        "1.100",
+        "stable 2 weeks ago",
+        "1.100.0; rm -rf /",
+        "1.100.0-",
+    ],
+)
+def test_rust_toolchain_requires_an_exact_release(
+    tmp_path: Path, toolchain: str
+) -> None:
+    result = _toolchain(tmp_path, toolchain)
+    assert result.returncode == 1
+    assert "toolchain must be an exact release" in result.stdout
+    assert "rustup" not in result.calls
+
+
+def test_rust_toolchain_retries_checksum_failures_during_a_release(
+    tmp_path: Path,
+) -> None:
+    flaky = """
+count_file="$HOME/rustup-count"
+count=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))
+echo "$count" > "$count_file"
+if [[ "$1" == "toolchain" && $count -lt 3 ]]; then echo "error: checksum failed for 'rust-std'"; exit 1; fi
+"""
+    result = _toolchain(tmp_path, "1.100.0", stubs={"rustup": flaky})
+    assert result.returncode == 0, result.stderr
+    assert [call.split()[0] for call in result.calls["rustup"]] == [
+        "toolchain",
+        "toolchain",
+        "toolchain",
+        "default",
+    ]
+    assert result.calls["sleep"] == ["30", "30"]
+
+
+def test_rust_toolchain_fails_at_once_on_other_errors(tmp_path: Path) -> None:
+    result = _toolchain(
+        tmp_path,
+        "1.100.0",
+        stubs={"rustup": 'echo "error: toolchain not found"; exit 1'},
+    )
+    assert result.returncode == 1
+    assert result.calls["rustup"] == [result.calls["rustup"][0]]
+    assert "sleep" not in result.calls
+
+
+def test_rust_toolchain_installs_rustup_when_the_runner_has_none(
+    tmp_path: Path,
+) -> None:
+    # The fake installer drops a rustup stub into $CARGO_HOME/bin, as the real one would.
+    installer = """
+cat <<'SCRIPT'
+mkdir -p "$CARGO_HOME/bin"
+cat > "$CARGO_HOME/bin/rustup" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$HOME/installed-rustup.log"
+STUB
+chmod +x "$CARGO_HOME/bin/rustup"
+SCRIPT
+"""
+    result = run_step(
+        "rust-toolchain",
+        "install",
+        tmp_path,
+        env={"TOOLCHAIN": "1.100.0", "CARGO_HOME": str(tmp_path / "cargo")},
+        stubs={"curl": installer, "rustc": _RUST_STUBS["rustc"]},
+        isolated_path=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.calls["curl"][0].endswith("https://sh.rustup.rs")
+    assert result.path == [f"{tmp_path}/cargo/bin"]
+    installed = (
+        (tmp_path / "harness-rust-toolchain-install" / "installed-rustup.log")
+        .read_text()
+        .splitlines()
+    )
+    assert installed[0].startswith("toolchain install 1.100.0")
+    assert installed[1] == "default 1.100.0 --force-non-host"

@@ -31,6 +31,7 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 │   │   ├── publish-draft-release/   # Publish the draft, marking stable releases latest
 │   │   ├── rust-cache/              # Shared Swatinem/rust-cache defaults for every Rust job
 │   │   ├── rust-release-matrix/     # Release build matrix: one place that picks each target's runner
+│   │   ├── rust-toolchain/          # Exact Rust release through rustup, replacing dtolnay/rust-toolchain
 │   │   ├── update-formula-binary/   # Internal step for update-homebrew-binary.yml
 │   │   ├── update-formula-local/    # Internal step for update-homebrew-local.yml
 │   │   ├── update-formula-pypi/     # Internal step for update-homebrew.yml
@@ -294,6 +295,17 @@ Renovate's `rust` preset keeps `toolchain: 1.100.0` in step with `rust-toolchain
 ---
 
 ## 🧩 Reusable Composite Actions & Renovate Presets
+
+- **Rust toolchain (`.github/actions/rust-toolchain`)**: Use this instead of `dtolnay/rust-toolchain`. That action has only a floating `v1` tag, which dtolnay moves with every Rust release; each move fails zizmor's online `ref-version-mismatch` audit on every `@<commit-sha> # v1` pin until Renovate's digest update merges. This one installs an exact release with rustup (`--profile minimal`, plus `targets` and `components`), makes it the default, and sets `CARGO_INCREMENTAL=0` and colored Cargo output unless they're already set. Its `cachekey` output uses dtolnay's formula, so cache keys built from it don't change. The toolchain must be exact, such as `1.100.0` or `1.100.0-aarch64-pc-windows-msvc`, so Renovate's `rust` preset keeps it in step with `rust-toolchain.toml`.
+
+    ```yaml
+    - name: Install Rust
+      id: rust
+      uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@<commit-sha> # v1.4.0
+      with:
+        toolchain: 1.100.0
+        components: rustfmt, clippy
+    ```
 
 - **Rust dependency cache (`.github/actions/rust-cache`)**: Use this for every Rust job instead of calling `Swatinem/rust-cache` directly, so all repositories follow one cache policy. It wraps `Swatinem/rust-cache` with these defaults:
   - `save: auto` saves only on the default branch, for the same reason as `macos-rust-cache-finish` below. Scheduled runs on the default branch save too. Set `save: 'true'` or `'false'` to override.

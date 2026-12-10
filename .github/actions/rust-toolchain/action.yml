@@ -1,0 +1,97 @@
+name: Install a pinned Rust toolchain
+description: >-
+  Install an exact Rust release with rustup and make it the default, in place of
+  dtolnay/rust-toolchain. That action has only a floating v1 tag, which moves with
+  every Rust release and fails zizmor's online pin check in every repository until
+  Renovate catches up. The toolchain must be an exact release, such as 1.100.0, or one
+  with a host triple, such as 1.100.0-aarch64-pc-windows-msvc, so Renovate's rust
+  preset keeps it in step with rust-toolchain.toml.
+
+inputs:
+  toolchain:
+    description: Exact Rust release, optionally with a host triple (1.100.0 or 1.100.0-x86_64-apple-darwin)
+    required: true
+  targets:
+    description: Comma- or space-separated targets to add, such as aarch64-apple-darwin,x86_64-apple-darwin
+    required: false
+    default: ''
+  components:
+    description: Comma- or space-separated components to add, such as rustfmt, clippy
+    required: false
+    default: ''
+
+outputs:
+  cachekey:
+    description: >-
+      Twelve characters from rustc's commit date and hash, the same as
+      dtolnay/rust-toolchain's, for cache keys such as macos-rust-cache's rust-version
+    value: ${{ steps.install.outputs.cachekey }}
+  name:
+    description: The installed toolchain's name
+    value: ${{ steps.install.outputs.name }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Rust
+      id: install
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        TARGETS: ${{ inputs.targets }}
+        COMPONENTS: ${{ inputs.components }}
+        RUSTUP_PERMIT_COPY_RENAME: '1'
+      run: | # zizmor: ignore[github-env] writes only constants and paths under the runner's home, never inputs
+        if [[ ! "$TOOLCHAIN" =~ ^1\.[0-9]+\.[0-9]+(-[a-z0-9_]+(-[a-z0-9_]+){1,3})?$ ]]; then
+          echo "::error title=rust-toolchain::toolchain must be an exact release such as 1.100.0, optionally with a host triple, not '${TOOLCHAIN}'"
+          exit 1
+        fi
+
+        if [[ -z "${CARGO_HOME:-}" ]]; then
+          if [[ "$RUNNER_OS" == "Windows" ]]; then CARGO_HOME="$USERPROFILE\\.cargo"; else CARGO_HOME="$HOME/.cargo"; fi
+          echo "CARGO_HOME=${CARGO_HOME}" >> "$GITHUB_ENV"
+        fi
+        if ! command -v rustup > /dev/null 2>&1; then
+          echo "This runner has no rustup; installing it."
+          fetch=(curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused --location --silent --show-error --fail)
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            arch=x86_64
+            if [[ "$RUNNER_ARCH" == "ARM64" ]]; then arch=aarch64; fi
+            "${fetch[@]}" "https://win.rustup.rs/${arch}" --output "$RUNNER_TEMP/rustup-init.exe"
+            "$RUNNER_TEMP/rustup-init.exe" --default-toolchain none --no-modify-path -y
+            printf '%s\\bin\n' "$CARGO_HOME" >> "$GITHUB_PATH"
+            PATH="$(cygpath -u "$CARGO_HOME")/bin:$PATH"
+          else
+            "${fetch[@]}" https://sh.rustup.rs | sh -s -- --default-toolchain none -y
+            echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+            PATH="$CARGO_HOME/bin:$PATH"
+          fi
+        fi
+
+        flags=()
+        for target in ${TARGETS//,/ }; do flags+=(--target "$target"); done
+        for component in ${COMPONENTS//,/ }; do flags+=(--component "$component"); done
+        log="$(mktemp)"
+        for attempt in 1 2 3 4 5; do
+          status=0
+          rustup toolchain install "$TOOLCHAIN" "${flags[@]}" --profile minimal --no-self-update --force-non-host 2>&1 | tee "$log" || status=$?
+          if (( status == 0 )); then break; fi
+          # Retry only the checksum failures rustup reports while a release is being published.
+          if (( attempt == 5 )) || ! grep -Fq 'checksum failed for ' "$log"; then exit "$status"; fi
+          echo "Retrying rustup toolchain install in 30 seconds (retry ${attempt} of 4)"
+          sleep 30
+        done
+        rm -f "$log"
+        rustup default "$TOOLCHAIN" --force-non-host
+
+        verbose="$(rustc +"$TOOLCHAIN" --version --verbose)"
+        echo "$verbose"
+        date="$(sed -ne 's/^commit-date: \(20[0-9][0-9]\)-\([01][0-9]\)-\([0-3][0-9]\)$/\1\2\3/p' <<< "$verbose")"
+        hash="$(sed -ne 's/^commit-hash: //p' <<< "$verbose")"
+        cachekey="${date}${hash}"
+        {
+          echo "cachekey=${cachekey:0:12}"
+          echo "name=${TOOLCHAIN}"
+        } >> "$GITHUB_OUTPUT"
+        if [[ -z "${CARGO_INCREMENTAL+set}" ]]; then echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"; fi
+        if [[ -z "${CARGO_TERM_COLOR+set}" ]]; then echo "CARGO_TERM_COLOR=always" >> "$GITHUB_ENV"; fi
