@@ -22,10 +22,15 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 .
 ├── .github/
 │   ├── actions/
+│   │   ├── build-python-dist/       # One maturin wheel or the sdist, uploaded as wheels-<target>
+│   │   ├── build-rust-binary/       # Build, version-check, archive and checksum one release target
+│   │   ├── create-draft-release/    # Check, attest and upload release files to a draft release
 │   │   ├── macos-rust-cache/        # Reusable full-target macOS Cargo cache + mtime restore
 │   │   ├── macos-rust-cache-finish/ # Companion step to stamp completed macOS Cargo builds
 │   │   ├── prune-rust-caches/       # Internal step for prune-rust-caches.yml
+│   │   ├── publish-draft-release/   # Publish the draft, marking stable releases latest
 │   │   ├── rust-cache/              # Shared Swatinem/rust-cache defaults for every Rust job
+│   │   ├── rust-release-matrix/     # Release build matrix: one place that picks each target's runner
 │   │   ├── update-formula-binary/   # Internal step for update-homebrew-binary.yml
 │   │   ├── update-formula-local/    # Internal step for update-homebrew-local.yml
 │   │   ├── update-formula-pypi/     # Internal step for update-homebrew.yml
@@ -33,6 +38,7 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 │   └── workflows/
 │       ├── ci.yml                     # Internal verification pipeline
 │       ├── prune-rust-caches.yml      # Reusable cleanup of superseded Rust caches
+│       ├── selftest.yml               # Runs the release actions on every platform against a fixture crate
 │       ├── update-homebrew.yml        # Reusable workflow for PyPI-published packages
 │       ├── update-homebrew-binary.yml # Reusable workflow for prebuilt-binary releases
 │       ├── update-homebrew-local.yml  # Reusable workflow using caller repository manifests
@@ -45,21 +51,32 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 │   ├── _brew_utils.py               # Shared PyPI querying and Homebrew splicing logic
 │   ├── check_rust_cache.py          # Drift check behind the check-rust-cache hook
 │   ├── check_version_pins.py        # Pin comment check behind the check-version-pins hook
+│   ├── package_rust_binary.py       # Checks and archives a release binary for build-rust-binary
 │   ├── prune_rust_caches.py         # Deletes superseded Rust caches on one ref
 │   ├── release.py                   # Turnkey atomic release orchestrator (uv & Cargo)
+│   ├── release_files.py             # Checks the files for create-draft-release
 │   ├── restore_cargo_input_times.py # Cargo/Tauri input mtime restorer for macOS caches
+│   ├── rust_release_matrix.py       # Target triple → runner, archive format and labels
 │   ├── tauri_release.py             # Multi-manifest + CHANGELOG release tool (Tauri & Cargo)
 │   ├── update_homebrew.py           # PyPI polling & Homebrew formula dependency splicing
 │   ├── update_homebrew_binary.py    # Prebuilt-binary Homebrew formula renderer & splicer
 │   └── update_homebrew_local.py     # Manifest-based Homebrew formula dependency splicing
 └── tests/
+    ├── fixtures/hello-rs/               # Dependency-free crate the self-test builds and releases
+    ├── action_harness.py                # Runs an action's inline bash step with stubbed tools
+    ├── selftest_archives.py             # Checks the self-test's archives and checksums
+    ├── test_action_steps.py             # Tests for the actions' inline bash steps
     ├── test_brew_utils.py               # Unit tests for shared Homebrew utilities
     ├── test_check_rust_cache.py         # Unit tests for the Rust cache drift check
     ├── test_check_version_pins.py       # Unit tests for the pin comment check
+    ├── test_contracts.py                # Inputs and outputs line up across workflows, actions and README
+    ├── test_package_rust_binary.py      # Unit tests for release binary packaging
     ├── test_prune_rust_caches.py        # Unit tests for Rust cache pruning
     ├── test_release.py                  # Unit tests for release orchestration & rollback
+    ├── test_release_files.py            # Unit tests for draft release file checks
     ├── test_release_git.py              # Integration tests against real git, uv, and cargo
     ├── test_restore_cargo_input_times.py # Unit tests for macOS Rust cache mtime restoration
+    ├── test_rust_release_matrix.py      # Unit tests for the release build matrix
     ├── test_tauri_release.py            # Unit and git tests for multi-manifest Tauri releases
     ├── test_update_homebrew.py          # Unit tests for PyPI synchronization
     ├── test_update_homebrew_binary.py   # Unit tests for prebuilt-binary formula updates
@@ -117,7 +134,7 @@ jobs:
 
 ### 3. Prebuilt Binary Homebrew Tap Updater (`update-homebrew-binary.yml`)
 
-Updates a Homebrew formula from prebuilt release archive artifacts (`.tar.gz` and/or `.sha256`) uploaded earlier in the caller's release workflow. Runs on `ubuntu-24.04-arm` and supports two modes:
+Updates a Homebrew formula from prebuilt release archive artifacts (`.tar.gz` and/or `.sha256`) uploaded earlier in the caller's release workflow. Runs on `ubuntu-26.04-arm` and supports two modes:
 
 - **Render mode** (`desc` set): generates a complete, `brew style`-clean prebuilt-binary formula (`on_macos` / `on_linux` + `on_arm` / `on_intel`, or macOS-only `Hardware::CPU.arm?`) with optional `head do` Cargo builds.
 - **Splice mode** (`desc` omitted): updates `version` and each target's `url` and `sha256` in place inside an existing tap formula, preserving custom `head`, `install`, and `test` blocks.
@@ -145,7 +162,11 @@ jobs:
 
 ### 4. Release Metadata Verifier (`verify-release.yml`)
 
-Validates release manifests (`Cargo.toml`, `app/package.json`, `app/src-tauri/tauri.conf.json`) against the pushed tag, extracts the corresponding `CHANGELOG.md` section into a `notes` artifact, and exposes `version` and `prerelease` outputs. In dry-run mode, validates that all manifests agree and extracts the `Unreleased` section.
+Validates release manifests (`Cargo.toml`, `app/package.json`, `app/src-tauri/tauri.conf.json`) against the pushed tag, writes the release notes to a `notes` artifact (`notes.md`), and exposes `version` and `prerelease` outputs. In dry-run mode, validates that all manifests agree and writes the unreleased notes instead.
+
+- `notes_source: changelog` (the default) takes the notes from the tag's `CHANGELOG.md` section, which must exist. `notes_source: git-cliff` generates them from commits with the caller's `cliff.toml` and needs no `CHANGELOG.md`.
+- For a Cargo-only project, set `package_json: ''` and `tauri_conf: ''`.
+- Set `targets` to get a `matrix` output for the release builds (see [Release build actions](#release-build-actions)), so no extra job is needed to compute it.
 
 **Caller Workflow Usage:**
 
@@ -153,9 +174,14 @@ Validates release manifests (`Cargo.toml`, `app/package.json`, `app/src-tauri/ta
 jobs:
   verify:
     name: Check the tag and notes
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@main
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@<commit-sha> # v1.3.0
     with:
       dry_run: ${{ github.event_name != 'push' }}
+      # For a Cargo CLI with git-cliff notes:
+      # package_json: ''
+      # tauri_conf: ''
+      # notes_source: git-cliff
+      # targets: aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-gnu
 ```
 
 ### 5. Rust Cache Pruner (`prune-rust-caches.yml`)
@@ -182,6 +208,88 @@ To see what it would delete without deleting anything, run the script locally:
 ```bash
 python3 scripts/prune_rust_caches.py --repo owner/name --dry-run
 ```
+
+---
+
+## Release build actions
+
+These composite actions hold the parts every release workflow repeats, so a fix lands once. Each repository keeps its own release workflow and the setup steps only it needs (system libraries, sidecars, signing).
+
+- **`rust-release-matrix`** turns target triples into the build matrix. It is the one place that picks each target's runner: `x86_64-apple-darwin` is cross-compiled on the Apple silicon runner (`macos-runner`, default `macos-15`), because Intel macOS runners queue for half an hour or more. Each row has `target`, `os`, `platform` (such as `macOS x64`), `arch` (`x64` or `arm64`), `archive` (`tar.gz` or `zip`), `ext` (`''` or `.exe`) and `cross`. `verify-release.yml` runs it for you when you pass `targets`.
+- **`build-rust-binary`** installs the pinned Rust release, runs `cargo build --release --locked`, checks the binary's `--version` names the release (under Rosetta for a cross-compiled `x86_64-apple-darwin` binary, when the runner has it), archives it with any `extra-files`, writes the `.sha256` and uploads both as `bin-<target>` (set `artifact-name` to change that).
+- **`build-python-dist`** builds one maturin wheel for a target, or the sdist with `target: sdist`, with a pinned Rust release, and uploads it as `wheels-<target>`.
+- **`create-draft-release`** checks that every file in `files` exists and isn't empty, attests their build provenance (skipping `.sha256`, `.sig` and `latest.json`) and uploads them to a draft release. A rerun updates the draft; a published release is never touched. On a dry run it only checks and lists the files.
+- **`publish-draft-release`** publishes the draft. A stable release becomes latest; a prerelease never does.
+
+Put anything irreversible, such as a PyPI upload, between the two release actions: if it fails, nothing public has changed, and a rerun picks up the existing draft.
+
+```yaml
+jobs:
+  verify:
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@<commit-sha> # v1.3.0
+    with:
+      dry_run: ${{ github.event_name != 'push' }}
+      package_json: ''
+      tauri_conf: ''
+      notes_source: git-cliff
+      targets: aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu
+
+  build-binaries:
+    name: Build binary / ${{ matrix.platform }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.verify.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@<commit-sha> # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@<commit-sha> # v1.3.0
+        with:
+          target: ${{ matrix.target }}
+          toolchain: 1.100.0
+          binary: my-cli
+          version: ${{ needs.verify.outputs.version }}
+
+  draft:
+    needs: [verify, build-binaries]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@<commit-sha> # v8.0.2
+        with:
+          path: release
+          merge-multiple: true
+      - uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/create-draft-release@<commit-sha> # v1.3.0
+        with:
+          tag: v${{ needs.verify.outputs.version }}
+          working-directory: release
+          notes-file: notes.md
+          prerelease: ${{ needs.verify.outputs.prerelease }}
+          files: |
+            my-cli-v*.tar.gz
+            my-cli-v*.tar.gz.sha256
+
+  # ...publish to PyPI here, needing draft...
+
+  publish:
+    needs: [verify, draft]
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/publish-draft-release@<commit-sha> # v1.3.0
+        with:
+          tag: v${{ needs.verify.outputs.version }}
+          prerelease: ${{ needs.verify.outputs.prerelease }}
+```
+
+Renovate's `rust` preset keeps `toolchain: 1.100.0` in step with `rust-toolchain.toml`.
 
 ---
 
@@ -252,6 +360,14 @@ jobs:
 ```
 
 Because the scripts resolve to the workflow's own commit, this runs the branch's scripts as well as its workflow.
+
+### Testing the release actions
+
+Changes here reach four release workflows, so three layers check them before a tag:
+
+- `uv run pytest` (pre-push and CI) runs the scripts' unit tests, `tests/test_contracts.py`, which checks every call of an action or reusable workflow (including the README's examples) passes declared inputs and reads outputs that exist, and `tests/test_action_steps.py`, which runs the actions' inline bash steps with stubbed tools.
+- `selftest.yml` runs on pull requests that touch actions, workflows or scripts. It builds `tests/fixtures/hello-rs` for all six release targets with `build-rust-binary`, checks every archive, dry-runs `verify-release.yml` (CHANGELOG and git-cliff notes) and `create-draft-release`, renders a Homebrew formula from the archives, and runs the action scripts with each runner's own Python and the test suite on macOS and Windows.
+- A consumer's release dry run, pinned to the branch with `# pin: allow`, covers what only a real release exercises.
 
 ---
 

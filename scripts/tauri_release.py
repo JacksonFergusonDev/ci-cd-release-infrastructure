@@ -178,8 +178,12 @@ def notes(version: str, paths: ReleasePaths) -> str | None:
     return sections(paths.changelog.read_text(encoding="utf-8")).get(version)
 
 
-def check(tag: str, paths: ReleasePaths) -> str:
-    """Verify `tag` matches every manifest and has a changelog section."""
+def check(tag: str, paths: ReleasePaths, *, require_notes: bool = True) -> str:
+    """Verify `tag` matches every manifest and, unless told not to, has a changelog section.
+
+    Repositories that generate notes from commits (git-cliff) pass
+    `require_notes=False`, since their CHANGELOG.md has no section to look for.
+    """
     version = tag.removeprefix("v")
     if not tag.startswith("v") or not SEMVER_RE.match(version):
         raise ReleaseError(f"{tag} isn't a release tag like v1.2.3")
@@ -187,7 +191,7 @@ def check(tag: str, paths: ReleasePaths) -> str:
     if wrong:
         found = ", ".join(f"{name} says {ver}" for name, ver in wrong.items())
         raise ReleaseError(f"{tag} doesn't match the manifests: {found}")
-    if notes(version, paths) is None:
+    if require_notes and notes(version, paths) is None:
         raise ReleaseError(f"{paths.changelog.name} has no section for {version}")
     return version
 
@@ -392,6 +396,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     check_cmd = commands.add_parser("check", help="verify tag matches manifests")
     check_cmd.add_argument("tag")
+    check_cmd.add_argument(
+        "--skip-notes",
+        action="store_true",
+        help="Don't require a CHANGELOG.md section (notes come from elsewhere)",
+    )
 
     notes_cmd = commands.add_parser("notes", help="print release notes from CHANGELOG")
     notes_cmd.add_argument("version")
@@ -427,7 +436,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "bump":
             bump(resolve_version(args.version, paths), paths)
         elif args.command == "check":
-            print(check(args.tag, paths))
+            print(check(args.tag, paths, require_notes=not args.skip_notes))
         else:
             key = args.version.removeprefix("v")
             text = notes(key, paths)

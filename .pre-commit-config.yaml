@@ -77,6 +77,13 @@ repos:
         pass_filenames: false
         files: ^\.github/(workflows/.*\.ya?ml|actions/.*)$
 
+      # Dogfood the hook this repository publishes for consumers.
+      - id: check-version-pins
+        name: check pinned actions name a version
+        entry: scripts/check_version_pins.py
+        language: script
+        files: ^\.github/(workflows/[^/]+\.ya?ml|actions/.+/action\.ya?ml)$
+
       - id: pytest
         name: pytest
         entry: uv run pytest
@@ -104,6 +111,13 @@ repos:
     hooks:
       - id: renovate-config-validator
         files: '.github/renovate.json'
+
+  # Schema validation for workflows and action.yml files (actionlint skips action.yml)
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: 0.40.0
+    hooks:
+      - id: check-github-workflows
+      - id: check-github-actions
 
   # GitHub Actions workflow validation
   - repo: https://github.com/rhysd/actionlint

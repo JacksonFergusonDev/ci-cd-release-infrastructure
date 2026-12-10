@@ -1,0 +1,108 @@
+name: Create a draft GitHub release
+description: >-
+  Check every release file is there, attest their build provenance and upload them
+  to a draft release, so nobody sees a release half there. Publish it with
+  publish-draft-release once everything else (PyPI, say) has succeeded. Running it
+  again on the same tag updates the draft instead of failing, and refuses to touch a
+  release that is already published. A dry run only checks the files and lists them
+  in the job summary. The job needs `contents: write`, and for attestations
+  `id-token: write` and `attestations: write`.
+
+inputs:
+  tag:
+    description: Existing tag to release, such as v1.2.3
+    required: true
+  files:
+    description: >-
+      Newline-separated files or globs to upload, relative to working-directory. Each
+      must match at least one non-empty file, or the action fails.
+    required: true
+  notes-file:
+    description: Markdown file holding the release notes, relative to working-directory
+    required: true
+  title:
+    description: Release title; defaults to the tag
+    required: false
+    default: ''
+  prerelease:
+    description: "'true' marks the release as a prerelease"
+    required: false
+    default: 'false'
+  working-directory:
+    description: Directory holding the files and notes
+    required: false
+    default: '.'
+  attest:
+    description: >-
+      'true' attests build provenance for the uploaded files, except .sha256 and .sig
+      files and latest.json
+    required: false
+    default: 'true'
+  dry-run:
+    description: "'true' checks and lists the files without attesting or creating anything"
+    required: false
+    default: 'false'
+  token:
+    description: Token for the GitHub CLI
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check every release file is there
+      id: files
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        FILES: ${{ inputs.files }}
+        NOTES_FILE: ${{ inputs.notes-file }}
+      run: |
+        python="$(command -v python3 || command -v python)" \
+          || { echo "::error::this runner has no Python"; exit 1; }
+        list="$RUNNER_TEMP/draft-release-files.txt"
+        subjects="$RUNNER_TEMP/draft-release-subjects.txt"
+        "$python" "$GITHUB_ACTION_PATH/../../../scripts/release_files.py" \
+          --files "$FILES" --notes-file "$NOTES_FILE" \
+          --list "$list" --subjects "$subjects" --summary "$GITHUB_STEP_SUMMARY"
+        {
+          echo "list=${list}"
+          echo "subjects<<__SUBJECTS__"
+          cat "$subjects"
+          echo "__SUBJECTS__"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Attest build provenance
+      if: inputs.dry-run != 'true' && inputs.attest == 'true' && steps.files.outputs.subjects != ''
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-path: ${{ steps.files.outputs.subjects }}
+
+    - name: Create or update the draft release
+      if: inputs.dry-run != 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        TAG: ${{ inputs.tag }}
+        TITLE: ${{ inputs.title }}
+        NOTES_FILE: ${{ inputs.notes-file }}
+        PRERELEASE: ${{ inputs.prerelease }}
+        LIST: ${{ steps.files.outputs.list }}
+      run: |
+        files=()
+        while IFS= read -r file; do files+=("$file"); done < "$LIST"
+        flags=(--title "${TITLE:-$TAG}" --notes-file "$NOTES_FILE")
+        if [[ "$PRERELEASE" == "true" ]]; then flags+=(--prerelease); fi
+        if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
+          if [[ "$draft" != "true" ]]; then
+            echo "::error::${TAG} is already published; delete it or release a new version."
+            exit 1
+          fi
+          echo "Updating the existing draft for ${TAG}."
+          gh release upload "$TAG" --clobber "${files[@]}"
+          gh release edit "$TAG" "${flags[@]}"
+        else
+          gh release create "$TAG" "${files[@]}" --draft --verify-tag "${flags[@]}"
+        fi

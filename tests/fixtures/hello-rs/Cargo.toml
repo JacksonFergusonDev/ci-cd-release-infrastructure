@@ -1,0 +1,10 @@
+# A dependency-free crate that the self-test workflow builds and releases
+# through this repository's actions on every runner the matrix uses.
+[package]
+name = "selftest-hello"
+version = "0.3.1"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]

@@ -11,3 +11,6 @@ __pycache__/
 .coverage
 .vscode/
 .envrc
+tests/fixtures/*/target/
+/target/
+.release-out/

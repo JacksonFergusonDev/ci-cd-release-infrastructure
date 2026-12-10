@@ -1,0 +1,37 @@
+name: Publish a draft GitHub release
+description: >-
+  Publish the draft that create-draft-release made. A stable release becomes the
+  repository's latest release; a prerelease never does, so updaters and download
+  links keep offering the newest stable version. Publishing an already published
+  release changes nothing, so a rerun is safe. The job needs `contents: write`.
+
+inputs:
+  tag:
+    description: Tag of the draft release, such as v1.2.3
+    required: true
+  prerelease:
+    description: "'true' keeps the release from becoming latest"
+    required: false
+    default: 'false'
+  token:
+    description: Token for the GitHub CLI
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Publish the draft release
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        TAG: ${{ inputs.tag }}
+        PRERELEASE: ${{ inputs.prerelease }}
+      run: |
+        if [[ "$PRERELEASE" == "true" ]]; then
+          gh release edit "$TAG" --draft=false --latest=false
+        else
+          gh release edit "$TAG" --draft=false --latest
+        fi
+        gh release view "$TAG" --json url,isDraft,isPrerelease --jq '"Published \(.url) (prerelease: \(.isPrerelease))"'

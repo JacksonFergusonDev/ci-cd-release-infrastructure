@@ -1,0 +1,119 @@
+name: Build and package a Rust release binary
+description: >-
+  Build one target of a release, check it reports the release's version, archive it
+  (tar.gz, or zip on Windows) with any extra files, write its .sha256 and upload both
+  as a workflow artifact. Run it in a matrix from rust-release-matrix, after any
+  system libraries the build needs. x86_64-apple-darwin may be cross-compiled on Apple
+  silicon: its version check then runs under Rosetta when the runner has it, and the
+  binary's architecture is checked either way.
+
+inputs:
+  target:
+    description: Rust target triple to build
+    required: true
+  toolchain:
+    description: Rust release to build with, such as 1.100.0
+    required: true
+  binary:
+    description: Name of the built executable, without .exe
+    required: true
+  version:
+    description: Release version without a leading v; the binary's --version must print it
+    required: true
+  package:
+    description: Cargo package to build (cargo build -p); empty builds the default members
+    required: false
+    default: ''
+  cargo-args:
+    description: Extra arguments for cargo build, such as --features
+    required: false
+    default: ''
+  archive-template:
+    description: Archive file name without its extension, using {binary}, {version} and {target}
+    required: false
+    default: '{binary}-v{version}-{target}'
+  extra-files:
+    description: >-
+      Newline-separated files to add next to the binary in the archive, each `path` or
+      `path=name` to rename it in the archive (such as LICENSE, or a sidecar binary)
+    required: false
+    default: ''
+  artifact-name:
+    description: Workflow artifact name, using {target}
+    required: false
+    default: 'bin-{target}'
+
+outputs:
+  archive:
+    description: File name of the archive
+    value: ${{ steps.package.outputs.archive }}
+
+runs:
+  using: composite
+  steps:
+    - name: Choose the toolchain
+      id: toolchain
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        TOOLCHAIN: ${{ inputs.toolchain }}
+      run: |
+        # Build natively where the runner matches the target, so a Windows on Arm
+        # runner doesn't pick up an emulated x64 compiler. Cross-compile otherwise.
+        machine="$(uname -m)"
+        if [[ "$TARGET" == "x86_64-apple-darwin" && "$machine" == "arm64" ]]; then
+          echo "toolchain=${TOOLCHAIN}" >> "$GITHUB_OUTPUT"
+          echo "cross=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "toolchain=${TOOLCHAIN}-${TARGET}" >> "$GITHUB_OUTPUT"
+          echo "cross=false" >> "$GITHUB_OUTPUT"
+        fi
+        echo "A ${machine} runner builds ${TARGET}."
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      with:
+        toolchain: ${{ steps.toolchain.outputs.toolchain }}
+        targets: ${{ inputs.target }}
+
+    - name: Build the release binary
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        PACKAGE: ${{ inputs.package }}
+        CARGO_ARGS: ${{ inputs.cargo-args }}
+      run: |
+        args=(--release --locked --target "$TARGET")
+        if [[ -n "$PACKAGE" ]]; then args+=(-p "$PACKAGE"); fi
+        # Word splitting is intended: cargo-args is a list of flags.
+        # shellcheck disable=SC2206
+        args+=($CARGO_ARGS)
+        cargo build "${args[@]}"
+
+    - name: Check the version and package the archive
+      id: package
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        BINARY: ${{ inputs.binary }}
+        VERSION: ${{ inputs.version }}
+        TEMPLATE: ${{ inputs.archive-template }}
+        EXTRA_FILES: ${{ inputs.extra-files }}
+        CROSS: ${{ steps.toolchain.outputs.cross }}
+        ARTIFACT_TEMPLATE: ${{ inputs.artifact-name }}
+      run: |
+        # Windows runners name the interpreter python; the others also have python3.
+        python="$(command -v python3 || command -v python)" \
+          || { echo "::error::this runner has no Python"; exit 1; }
+        args=(--target "$TARGET" --binary "$BINARY" --version "$VERSION"
+          --template "$TEMPLATE" --extra-files "$EXTRA_FILES"
+          --artifact-template "$ARTIFACT_TEMPLATE")
+        if [[ "$CROSS" == "true" ]]; then args+=(--cross); fi
+        "$python" "$GITHUB_ACTION_PATH/../../../scripts/package_rust_binary.py" "${args[@]}"
+
+    - name: Upload the archive
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.package.outputs.artifact }}
+        path: ${{ steps.package.outputs.dir }}/
+        if-no-files-found: error
