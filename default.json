@@ -11,7 +11,7 @@
   ],
   "lockFileMaintenance": {
     "schedule": [
-      "* * * * 1"
+      "before 5am on Monday"
     ]
   },
   "internalChecksFilter": "strict",
