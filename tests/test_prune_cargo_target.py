@@ -90,11 +90,17 @@ def _prune_step(project: Path, commands: str) -> str:
         "macos-rust-cache-finish",
         "prune",
         project.parent / "run",
-        env={"COMMANDS": commands, "CARGO_TARGET_DIR": str(project / "target")},
+        env={
+            "COMMANDS": commands,
+            "CARGO_TARGET_DIR": str(project / "target"),
+            # The harness replaces HOME, which would hide rustup's toolchains.
+            "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
+            "CARGO_HOME": os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")),
+        },
         cwd=project,
     )
     assert result.returncode == 0, result.stderr
-    return result.stdout
+    return result.stdout + result.stderr
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the action is for macOS runners")
