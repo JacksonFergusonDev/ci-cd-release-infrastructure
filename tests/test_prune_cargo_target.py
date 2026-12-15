@@ -91,11 +91,15 @@ def _prune_step(project: Path, commands: str) -> str:
         "prune",
         project.parent / "run",
         env={
+            # Cargo must see the same environment as the builds before it, as in
+            # a real job: a missing HOME or CI makes it rebuild.
+            **{
+                name: value
+                for name, value in os.environ.items()
+                if not name.startswith(("GITHUB_", "RUNNER_"))
+            },
             "COMMANDS": commands,
             "CARGO_TARGET_DIR": str(project / "target"),
-            # The harness replaces HOME, which would hide rustup's toolchains.
-            "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
-            "CARGO_HOME": os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")),
         },
         cwd=project,
     )
