@@ -52,7 +52,7 @@ jobs:
         run: |
           python="$(command -v python3 || command -v python)"
           "$python" --version
-          for script in package_rust_binary release_files rust_release_matrix prune_rust_caches restore_cargo_input_times; do
+          for script in package_rust_binary release_files rust_release_matrix prune_cargo_target prune_rust_caches restore_cargo_input_times; do
             "$python" "scripts/${script}.py" --help > /dev/null
             echo "scripts/${script}.py runs"
           done
