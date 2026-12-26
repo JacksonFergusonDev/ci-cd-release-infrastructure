@@ -79,7 +79,15 @@ jobs:
           python-version: "3.14"
 
       - name: Run pytest
-        run: uv run --locked pytest
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # POSIX-only hook scripts (worktree_target, one_at_a_time) skip on Windows;
+            # Linux CI and macOS enforce the 90% coverage floor.
+            uv run --locked pytest --no-cov
+          else
+            uv run --locked pytest
+          fi
 
   verify:
     name: Verify (CHANGELOG notes)

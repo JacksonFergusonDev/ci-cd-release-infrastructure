@@ -51,7 +51,7 @@ def lock_path() -> Path | None:
             capture_output=True,
             text=True,
         ).stdout.strip()
-    except OSError, subprocess.CalledProcessError:
+    except (OSError, subprocess.CalledProcessError):
         return None
     return Path(common) / LOCK_NAME
 

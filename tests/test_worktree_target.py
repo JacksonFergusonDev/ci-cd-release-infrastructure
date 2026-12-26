@@ -61,6 +61,7 @@ def nothing_of_the_real_checkout(
 def copy_where_cloning_is_unsupported(monkeypatch: pytest.MonkeyPatch) -> None:
     if sys.platform != "darwin":
         monkeypatch.setattr(wt, "clone", shutil.copytree)
+        monkeypatch.setattr(wt, "unshared_bytes", lambda _: None)
         monkeypatch.setattr(sys, "platform", "darwin")
 
 

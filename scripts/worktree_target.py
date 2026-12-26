@@ -576,7 +576,7 @@ def expected_location(worktree: Path, main: Path) -> bool:
 def registered_worktrees(main: Path) -> list[Path]:
     try:
         listing = git("-C", str(main), "worktree", "list", "--porcelain")
-    except OSError, subprocess.CalledProcessError:
+    except (OSError, subprocess.CalledProcessError):
         return []
     return [
         Path(line[len("worktree ") :])
@@ -703,7 +703,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
         here = Path(git("rev-parse", "--path-format=absolute", "--show-toplevel"))
-    except OSError, subprocess.CalledProcessError:
+    except (OSError, subprocess.CalledProcessError):
         return 0
     # A bare repository or a submodule has no main checkout.
     if common.name != ".git":
