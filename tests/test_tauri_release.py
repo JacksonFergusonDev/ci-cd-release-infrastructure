@@ -255,7 +255,7 @@ def test_preflight_command_failure(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "command",
-    ["echo edited >> CHANGELOG.md", "git commit -q --allow-empty -m 'chore: x'"],
+    ["echo edited >> CHANGELOG.md", "git commit -q --allow-empty -m empty"],
 )
 def test_release_stops_if_the_repository_changes_during_preflight(
     tmp_path: Path, command: str
