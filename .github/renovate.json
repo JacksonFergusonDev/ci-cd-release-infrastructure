@@ -16,7 +16,20 @@
             "/^scripts/release\\.py$/"
         ]
     },
+    "internalChecksFilter": "strict",
     "packageRules": [
+        {
+            "description": "Wait one week before routine updates, as default.json does for other repositories. Merges here are automatic and unreviewed, and these actions run with callers' tokens.",
+            "matchUpdateTypes": [
+                "major",
+                "minor",
+                "patch",
+                "pin",
+                "digest",
+                "pinDigest"
+            ],
+            "minimumReleaseAge": "1 week"
+        },
         {
             "description": "Homebrew/actions is updated by the custom manager instead.",
             "matchManagers": [

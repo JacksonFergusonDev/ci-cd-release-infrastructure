@@ -87,9 +87,11 @@ runs:
           notes_key="$version"
         fi
         if [[ "$NOTES_SOURCE" == "git-cliff" ]]; then
+          # --use-branch-tags leaves out newer tags that the checked-out one doesn't
+          # contain, so an older release gets its own notes.
           # Keep in step with the git-cliff the callers' justfiles run locally.
           cliff=(uvx git-cliff@2.14.2 --strip all --output "$NOTES_PATH")
-          if [[ "$DRY_RUN" == "true" ]]; then "${cliff[@]}" --unreleased; else "${cliff[@]}" --latest; fi
+          if [[ "$DRY_RUN" == "true" ]]; then "${cliff[@]}" --unreleased; else "${cliff[@]}" --latest --use-branch-tags; fi
         else
           "${SCRIPT[@]}" notes "$notes_key" > "$NOTES_PATH"
         fi

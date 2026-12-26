@@ -106,7 +106,7 @@ jobs:
   sync-homebrew:
     name: Delegate Homebrew Update
     needs: build-n-publish # Ensure PyPI publishing succeeds first
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew.yml@main
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew.yml@<commit-sha> # v1.6.0
     with:
       tag: ${{ github.ref_name }}
       # Optional: automatically inferred from pyproject.toml and defaulted to Formula/<package_name>.rb
@@ -128,7 +128,7 @@ jobs:
   sync-homebrew-local:
     name: Sync Local Homebrew Formula
     needs: release
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-local.yml@main
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-local.yml@<commit-sha> # v1.6.0
     with:
       tag: ${{ github.ref_name }}
       # Optional: defaults to Formula/<package_name>.rb based on caller pyproject.toml
@@ -152,7 +152,7 @@ jobs:
   sync-homebrew:
     name: Update Homebrew formula
     needs: [verify, build-binaries, github-release]
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-binary.yml@main
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-binary.yml@<commit-sha> # v1.6.0
     with:
       tag: v${{ needs.verify.outputs.version }}
       formula_path: Formula/my-cli.rb
@@ -251,7 +251,7 @@ These composite actions hold the parts every release workflow repeats, so a fix 
 - **`rust-release-matrix`** turns target triples into the build matrix. It is the one place that picks each target's runner: `x86_64-apple-darwin` is cross-compiled on the Apple silicon runner (`macos-runner`, default `macos-15`), because Intel macOS runners queue for half an hour or more. Each row has `target`, `os`, `platform` (such as `macOS x64`), `arch` (`x64` or `arm64`), `archive` (`tar.gz` or `zip`), `ext` (`''` or `.exe`) and `cross`. `verify-release.yml` runs it for you when you pass `targets`.
 - **`build-rust-binary`** installs the pinned Rust release, runs `cargo build --release --locked`, checks the binary's `--version` names the release (under Rosetta for a cross-compiled `x86_64-apple-darwin` binary, when the runner has it), archives it with any `extra-files`, writes the `.sha256` and uploads both as `bin-<target>` (set `artifact-name` to change that).
 - **`build-python-dist`** builds one maturin wheel for a target, or the sdist with `target: sdist`, with a pinned Rust release, and uploads it as `wheels-<target>`.
-- **`create-draft-release`** checks that every file in `files` exists and isn't empty, attests their build provenance (skipping `.sha256`, `.sig` and `latest.json`) and uploads them to a draft release. A rerun updates the draft; a published release is never touched. On a dry run it only checks and lists the files.
+- **`create-draft-release`** checks that every file in `files` exists and isn't empty, attests their build provenance (skipping `.sha256`, `.sig` and `latest.json`) and uploads them to a draft release. A rerun updates the draft and removes files no longer listed; a published release is never touched. On a dry run it only checks and lists the files.
 - **`publish-draft-release`** publishes the draft. A stable release becomes latest; a prerelease never does.
 
 Put anything irreversible, such as a PyPI upload, between the two release actions: if it fails, nothing public has changed, and a rerun picks up the existing draft.
@@ -405,7 +405,7 @@ Renovate's `rust` preset keeps `toolchain: 1.100.0` in step with `rust-toolchain
 
 ### Testing Workflow Changes
 
-Both workflows accept `dry_run: true`, which runs every step through `brew audit` but skips the commit and push, writing the formula diff to the job summary instead. To exercise a branch of this repository end to end without touching the tap, point a caller's `workflow_dispatch` job at the branch:
+The Homebrew workflows accept `dry_run: true`, which runs every step (including `brew audit` for the two Python workflows) but skips the commit and push, writing the formula diff to the job summary instead. To exercise a branch of this repository end to end without touching the tap, point a caller's `workflow_dispatch` job at the branch:
 
 ```yaml
 on: workflow_dispatch
@@ -455,7 +455,7 @@ A turnkey, atomic release orchestrator for uv-based Python and Cargo Rust projec
    - Validates the manifest and SemVer structure.
    - Checks for local and remote tag collisions (`git ls-remote`).
    - For Cargo projects with a `Cargo.lock`, verifies the lockfile and populates the local crate cache via `cargo fetch --locked --quiet`.
-   - Executes any optional `--pre-flight` commands.
+   - Executes any optional `--pre-flight` commands, then stops if the repository changed while they ran.
 1. **Phase 2: Transactional Execution & Rollback**
    - Updates the version in `pyproject.toml` or `Cargo.toml`.
    - Updates `uv.lock` (`uv lock`) or `Cargo.lock` (`cargo update --workspace --offline --quiet`), committed unless the lockfile is gitignored.

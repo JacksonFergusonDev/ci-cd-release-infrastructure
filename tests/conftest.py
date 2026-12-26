@@ -18,6 +18,9 @@ for _var in (
 ):
     os.environ.pop(_var, None)
 
+# The developer's own settings, such as tag.gpgSign, change what Git does.
+os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
+
 
 @pytest.fixture(autouse=True)
 def _isolate_github_actions_env(monkeypatch: pytest.MonkeyPatch) -> None:

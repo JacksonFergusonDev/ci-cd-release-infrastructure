@@ -159,6 +159,41 @@ def test_rust_cache_rejects_an_unknown_save_value(tmp_path: Path) -> None:
     assert "save must be auto, true or false, not 'yes'" in result.stdout
 
 
+# --- macos-rust-cache-finish: save policy ----------------------------------
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({"SAVE": "auto", "DEFAULT_BRANCH": "main"}, "true"),
+        ({"SAVE": "auto"}, "true"),  # a scheduled run asks the API
+        ({"SAVE": "auto", "GITHUB_REF": "refs/pull/7/merge"}, "false"),
+        ({"SAVE": "true", "GITHUB_REF": "refs/pull/7/merge"}, "true"),
+        ({"SAVE": "false"}, "false"),
+        ({"SAVE": "true", "CACHE_HIT": "true"}, "false"),
+        ({"SAVE": "true", "KEY": ""}, "false"),
+    ],
+)
+def test_macos_cache_finish_save_policy(
+    tmp_path: Path, env: dict[str, str], expected: str
+) -> None:
+    result = run_step(
+        "macos-rust-cache-finish",
+        "policy",
+        tmp_path,
+        env={"KEY": "k", "CACHE_HIT": "false", **env},
+        stubs={"gh": "echo main"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.outputs == {"save": expected}
+
+
+def test_macos_cache_finish_rejects_an_unknown_save_value(tmp_path: Path) -> None:
+    result = run_step("macos-rust-cache-finish", "policy", tmp_path, env={"SAVE": "y"})
+    assert result.returncode == 1
+    assert "save must be auto, true or false, not 'y'" in result.stdout
+
+
 # --- verify-release: version, notes and prerelease -------------------------
 
 # Stands in for `uv run --no-project tauri_release.py ... <command> [args]`.
@@ -229,7 +264,8 @@ def test_verify_release_dry_run_takes_unreleased_notes(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("dry_run", "flag"), [("false", "--latest"), ("true", "--unreleased")]
+    ("dry_run", "flag"),
+    [("false", "--latest --use-branch-tags"), ("true", "--unreleased")],
 )
 def test_verify_release_git_cliff_skips_changelog_notes(
     tmp_path: Path, dry_run: str, flag: str
@@ -305,6 +341,29 @@ def test_create_draft_release_file_step_fails_on_a_missing_file(tmp_path: Path) 
 
 
 # --- macos-rust-cache: keys the pruner can group ---------------------------
+
+
+def test_create_draft_release_rerun_removes_only_stale_assets(tmp_path: Path) -> None:
+    files = tmp_path / "files.txt"
+    files.write_text("dist/new.tar.gz\nkept.zip\n")
+    result = run_step(
+        "create-draft-release",
+        "draft",
+        tmp_path,
+        env={"TAG": "v1.0.0", "NOTES_FILE": "notes.md", "LIST": str(files)},
+        stubs={
+            "gh": """case "$*" in
+  *isDraft*) echo true ;;
+  *assets*) printf 'old name.tar.gz\\nkept.zip\\n' ;;
+esac"""
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.calls["gh"][2:] == [
+        "release delete-asset v1.0.0 old name.tar.gz --yes",
+        "release upload v1.0.0 --clobber dist/new.tar.gz kept.zip",
+        "release edit v1.0.0 --title v1.0.0 --notes-file notes.md",
+    ]
 
 
 def _macos_cache_key(

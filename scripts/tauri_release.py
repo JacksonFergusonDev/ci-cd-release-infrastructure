@@ -151,12 +151,18 @@ def resolve_version(spec: str, paths: ReleasePaths) -> str:
         major = int(match["major"])
         minor = int(match["minor"])
         patch = int(match["patch"])
+        # A prerelease precedes its release, so bumping to that release finalizes
+        # it (2.0.0-rc.1 -> 2.0.0) rather than skipping it, as in release.py.
+        if match["pre"] and (
+            spec == "patch"
+            or (spec == "minor" and patch == 0)
+            or (spec == "major" and minor == 0 and patch == 0)
+        ):
+            return f"{major}.{minor}.{patch}"
         if spec == "major":
             return f"{major + 1}.0.0"
         if spec == "minor":
             return f"{major}.{minor + 1}.0"
-        if match["pre"]:
-            return f"{major}.{minor}.{patch}"
         return f"{major}.{minor}.{patch + 1}"
     if not SEMVER_RE.match(spec):
         raise ReleaseError(f"{spec} isn't a version like 1.2.3 or major/minor/patch")
@@ -313,6 +319,15 @@ def release(
         say(f"Running {command}")
         if subprocess.run(command, shell=True, cwd=paths.root, check=False).returncode:
             raise ReleaseError(f"{command} failed")
+    # Those commands can take minutes. Anything they, or the user meanwhile,
+    # changed would be missing from the release and lost in a rollback.
+    if pre_flight:
+        changes = git(paths.root, "status", "--porcelain")
+        if changes or git(paths.root, "rev-parse", "HEAD") != start:
+            raise ReleaseError(
+                "The repository changed while the pre-flight commands ran. "
+                f"Commit, stash, or undo the changes and release again:\n{changes}"
+            )
     if dry_run:
         say(f"Ready to release {tag}. Nothing changed (--dry-run).")
         return version

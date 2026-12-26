@@ -4,6 +4,7 @@ The mocked tests in test_release.py check control flow; these check what
 actually ends up in the local and remote repositories.
 """
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -186,3 +187,33 @@ def test_cargo_release_updates_cargo_toml_and_lock(
         "Cargo.toml",
         "Cargo.lock",
     ]
+
+
+def test_change_during_preflight_stops_the_release_and_is_kept(
+    repo: Path, capsys
+) -> None:
+    commit_lockfile(repo)
+    notes = repo / "notes.txt"
+    notes.write_text("original\n", encoding="utf-8")
+    git("add", ".", cwd=repo)
+    git("commit", "-q", "-m", "notes", cwd=repo)
+    git("push", "-q", "origin", "main", cwd=repo)
+
+    with pytest.raises(SystemExit) as exc:
+        release.main(["minor", "--pre-flight", "echo mine > notes.txt"])
+
+    assert exc.value.code == 1
+    assert "mine" in notes.read_text(encoding="utf-8")
+    assert version_of(repo) == "1.0.0"
+    assert "notes.txt" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_release_keeps_the_manifests_permissions(repo: Path) -> None:
+    commit_lockfile(repo)
+    manifest = repo / "pyproject.toml"
+    manifest.chmod(0o644)
+
+    release.main(["minor", "--no-push"])
+
+    assert manifest.stat().st_mode & 0o777 == 0o644

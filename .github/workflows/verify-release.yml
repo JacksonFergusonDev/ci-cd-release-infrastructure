@@ -82,6 +82,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # Check the tagged commit, whatever ref started the run. A dry run's tag
+          # may not exist yet, so that checks the run's own ref.
+          ref: ${{ !inputs.dry_run && inputs.tag || '' }}
           # git-cliff needs the full history and tags to find this release's commits.
           fetch-depth: ${{ inputs.notes_source == 'git-cliff' && '0' || '1' }}
 

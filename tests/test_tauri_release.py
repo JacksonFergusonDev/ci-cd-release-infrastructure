@@ -87,6 +87,11 @@ def test_version_and_mismatch_detection(tmp_path: Path) -> None:
         ("0.1.0", "minor", "0.2.0"),
         ("0.1.0", "major", "1.0.0"),
         ("1.2.3-rc.1", "patch", "1.2.3"),
+        ("1.2.3-rc.1", "minor", "1.3.0"),
+        ("1.3.0-rc.1", "minor", "1.3.0"),
+        ("1.3.0-rc.1", "major", "2.0.0"),
+        ("2.0.0-rc.1", "major", "2.0.0"),
+        ("2.0.0-rc.1", "minor", "2.0.0"),
     ],
 )
 def test_resolve_version(
@@ -246,6 +251,22 @@ def test_preflight_command_failure(tmp_path: Path) -> None:
     _work, _remote, paths = _init_git_pair(tmp_path, version="0.1.0")
     with pytest.raises(rel.ReleaseError, match="false failed"):
         rel.release("0.2.0", paths, pre_flight=["false"], lock_update=())
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["echo edited >> CHANGELOG.md", "git commit -q --allow-empty -m empty"],
+)
+def test_release_stops_if_the_repository_changes_during_preflight(
+    tmp_path: Path, command: str
+) -> None:
+    work, _remote, paths = _init_git_pair(tmp_path, version="0.1.0")
+    with pytest.raises(rel.ReleaseError, match="repository changed"):
+        rel.release("0.2.0", paths, pre_flight=[command], lock_update=())
+    # Nothing was rolled back, so the change is still there.
+    if "CHANGELOG" in command:
+        assert "edited" in paths.changelog.read_text(encoding="utf-8")
+    assert rel.git(work, "tag", "--list", "v0.2.0") == ""
 
 
 def test_cli_subcommands(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

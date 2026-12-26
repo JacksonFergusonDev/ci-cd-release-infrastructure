@@ -165,7 +165,9 @@ def write_archive(archive: Path, members: Sequence[tuple[Path, str]]) -> None:
             for source, name in members:
                 bundle.write(source, arcname=name)
     elif archive.name.endswith(".tar.gz"):
-        with tarfile.open(archive, "w:gz") as bundle:
+        # Dereference, so a symlinked LICENSE is archived as its contents, as
+        # zipfile does, and not as a link to a file that isn't in the archive.
+        with tarfile.open(archive, "w:gz", dereference=True) as bundle:
             for source, name in members:
                 info = bundle.gettarinfo(str(source), arcname=name)
                 info.uid = info.gid = 0

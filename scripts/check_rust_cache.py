@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 ALLOW = "rust-cache: allow"
-USES = re.compile(r"^(?P<indent>\s*)(?:-\s+)?uses:\s*(?P<action>[^@\s]+)@")
+USES = re.compile(r"^(?P<indent>\s*)(?:-\s+)?uses:\s*['\"]?(?P<action>[^@\s'\"]+)@")
 STEP = re.compile(r"^(?P<indent>\s*)-\s")
 # Paths that hold Cargo's registry, git checkouts or build output.
 CARGO_PATH = re.compile(r"(\.cargo\b|(^|[\s/'\"])target(/|\s*$))")

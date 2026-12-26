@@ -110,7 +110,7 @@ repos:
     rev: 45.54.4
     hooks:
       - id: renovate-config-validator
-        files: '.github/renovate.json'
+        files: ^(\.github/renovate|default|rust|tauri-rust)\.json$
 
   # Schema validation for workflows and action.yml files (actionlint skips action.yml)
   - repo: https://github.com/python-jsonschema/check-jsonschema

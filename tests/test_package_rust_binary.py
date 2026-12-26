@@ -313,3 +313,20 @@ def test_script_runs_standalone_without_the_package_on_the_path(tmp_path: Path) 
     )
     assert result.returncode == 0, result.stderr
     assert "--extra-files" in result.stdout
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need extra rights on Windows")
+def test_tarball_holds_a_symlinked_files_contents(tmp_path: Path) -> None:
+    (tmp_path / "LICENSE-MIT").write_text("MIT")
+    link = tmp_path / "LICENSE"
+    link.symlink_to("LICENSE-MIT")
+    archive = tmp_path / "out" / "tool.tar.gz"
+
+    p.write_archive(archive, [(link, "LICENSE")])
+
+    with tarfile.open(archive) as bundle:
+        member = bundle.getmember("LICENSE")
+        assert member.isreg()
+        content = bundle.extractfile(member)
+        assert content is not None
+        assert content.read() == b"MIT"
