@@ -98,3 +98,10 @@ def test_main_reports_and_exits_nonzero(
     out = capsys.readouterr().out
     assert "Swatinem/rust-cache" in out
     assert "rust-cache: allow" in out
+
+
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_quoted_uses_are_flagged(tmp_path: Path, quote: str) -> None:
+    steps = f"      - uses: {quote}Swatinem/rust-cache@abc{quote} # v2\n"
+
+    assert len(check.problems(workflow(tmp_path, steps))) == 1

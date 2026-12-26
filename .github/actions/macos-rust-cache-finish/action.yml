@@ -37,14 +37,41 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Decide whether to save the cache
+      id: policy
+      shell: bash
+      env:
+        KEY: ${{ inputs.key }}
+        CACHE_HIT: ${{ inputs.cache-hit }}
+        SAVE: ${{ inputs.save }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        # GitHub scopes caches saved from refs/pull/N/merge to that pull request
+        # and evicts least recently used entries beyond 10 GB per repository, so
+        # saving from pull requests pushes out the default branch's cache.
+        case "$SAVE" in
+          true) save=true ;;
+          false) save=false ;;
+          auto)
+            # Scheduled runs carry no repository in their event payload.
+            if [ -z "$DEFAULT_BRANCH" ]; then
+              DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+            fi
+            if [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ]; then save=true; else save=false; fi
+            ;;
+          *)
+            echo "::error title=macos-rust-cache-finish::save must be auto, true or false, not '$SAVE'"
+            exit 1
+            ;;
+        esac
+        if [ -z "$KEY" ] || [ "$CACHE_HIT" = "true" ]; then save=false; fi
+        echo "save=$save" >> "$GITHUB_OUTPUT"
+
     - name: Delete build output that no command uses
       id: prune
-      # Only when the cache is about to be saved; same condition as that step.
-      if: >-
-        inputs.prune-commands != '' && inputs.key != '' && inputs.cache-hit != 'true' && (
-          inputs.save == 'true' ||
-          (inputs.save == 'auto' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-        )
+      # Only when the cache is about to be saved.
+      if: inputs.prune-commands != '' && steps.policy.outputs.save == 'true'
       shell: bash
       env:
         COMMANDS: ${{ inputs.prune-commands }}
@@ -85,14 +112,7 @@ runs:
         echo "::warning title=macos-rust-cache-finish::No key input, so the Cargo cache is not saved. Pass the macos-rust-cache step's key output."
 
     - name: Save full Cargo target
-      # GitHub scopes caches saved from refs/pull/N/merge to that pull request
-      # and evicts least recently used entries beyond 10 GB per repository, so
-      # saving from pull requests pushes out the default branch's cache.
-      if: >-
-        inputs.key != '' && inputs.cache-hit != 'true' && (
-          inputs.save == 'true' ||
-          (inputs.save == 'auto' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-        )
+      if: steps.policy.outputs.save == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         # Keep in sync with the restore step in macos-rust-cache.

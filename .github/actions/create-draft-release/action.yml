@@ -3,7 +3,8 @@ description: >-
   Check every release file is there, attest their build provenance and upload them
   to a draft release, so nobody sees a release half there. Publish it with
   publish-draft-release once everything else (PyPI, say) has succeeded. Running it
-  again on the same tag updates the draft instead of failing, and refuses to touch a
+  again on the same tag updates the draft instead of failing, removing files that are
+  no longer listed, and refuses to touch a
   release that is already published. A dry run only checks the files and lists them
   in the job summary. The job needs `contents: write`, and for attestations
   `id-token: write` and `attestations: write`.
@@ -79,6 +80,7 @@ runs:
         subject-path: ${{ steps.files.outputs.subjects }}
 
     - name: Create or update the draft release
+      id: draft
       if: inputs.dry-run != 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -101,6 +103,18 @@ runs:
             exit 1
           fi
           echo "Updating the existing draft for ${TAG}."
+          # Remove what an earlier run uploaded and this one doesn't. GitHub renames
+          # assets with unusual characters, so do it before the upload, which puts
+          # back any that only looked stale.
+          assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          while IFS= read -r asset; do
+            [[ -n "$asset" ]] || continue
+            for file in "${files[@]}"; do
+              if [[ "${file##*/}" == "$asset" ]]; then continue 2; fi
+            done
+            echo "Removing ${asset}, which is no longer a release file."
+            gh release delete-asset "$TAG" "$asset" --yes < /dev/null
+          done <<< "$assets"
           gh release upload "$TAG" --clobber "${files[@]}"
           gh release edit "$TAG" "${flags[@]}"
         else

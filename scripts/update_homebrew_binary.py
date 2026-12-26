@@ -32,6 +32,9 @@ SUPPORTED_TARGETS: dict[str, tuple[str, str]] = {
     "x86_64-unknown-linux-gnu": ("linux", "intel"),
 }
 
+# Homebrew's `depends_on arch:` symbols.
+BREW_ARCH = {"arm": "arm64", "intel": "x86_64"}
+
 
 def formula_class_name(formula_stem: str) -> str:
     """Convert a kebab- or snake-case formula name into a Ruby class name."""
@@ -128,6 +131,9 @@ def _render_os_block(
                     "    end",
                 ]
             )
+    # With one architecture, the others would find no URL to install.
+    if len(entries) == 1:
+        lines.extend(["", f"    depends_on arch: :{BREW_ARCH[next(iter(entries))]}"])
     lines.append("  end")
     return lines
 
@@ -180,8 +186,11 @@ def render_binary_formula(
             )
         else:
             only_url, only_sha = next(iter(mac.values()))
-            lines.extend([f'  url "{only_url}"', f'  sha256 "{only_sha}"'])
+            lines.append(f'  url "{only_url}"')
         lines.append(f'  version "{version}"')
+        if len(mac) == 1:
+            # FormulaAudit/ComponentsOrder wants version between url and sha256.
+            lines.append(f'  sha256 "{only_sha}"')
         lines.append(f'  license "{license_id}"')
         if head_branch:
             lines.extend(
@@ -193,7 +202,11 @@ def render_binary_formula(
                     "  end",
                 ]
             )
-        lines.extend(["", "  depends_on :macos"])
+        lines.append("")
+        # A lone binary would otherwise install on a Mac that can't run it.
+        if len(mac) == 1:
+            lines.append(f"  depends_on arch: :{BREW_ARCH[next(iter(mac))]}")
+        lines.append("  depends_on :macos")
     else:
         lines.append(f'  version "{version}"')
         lines.append(f'  license "{license_id}"')

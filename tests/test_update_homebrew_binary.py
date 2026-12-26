@@ -147,6 +147,28 @@ def test_render_binary_formula_macos_only_and_variants() -> None:
     assert "head do" not in single
     assert "if build.head?" not in single
     assert 'url "https://example/arm.tar.gz"' in single
+    assert "  depends_on arch: :arm64\n  depends_on :macos\n" in single
+    assert "arch:" not in formula
+
+
+def test_render_binary_formula_limits_an_os_with_one_architecture() -> None:
+    formula = binary.render_binary_formula(
+        formula_stem="demo-cli",
+        repository="org/demo",
+        version="1.0.0",
+        target_assets={
+            "aarch64-apple-darwin": ("https://example/arm.tar.gz", "a" * 64),
+            "x86_64-unknown-linux-gnu": ("https://example/lin.tar.gz", "b" * 64),
+        },
+        desc="Demo CLI",
+        homepage="https://example.com",
+        license_id="MIT",
+        binary_name="demo-cli",
+        version_pattern="^demo-cli",
+    )
+    macos, linux = formula.split("on_macos do")[1].split("on_linux do")
+    assert "    depends_on arch: :arm64\n  end" in macos
+    assert "    depends_on arch: :x86_64\n  end" in linux
 
 
 def test_splice_binary_formula_updates_parallax_style(tmp_path: Path) -> None:

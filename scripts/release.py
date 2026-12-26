@@ -223,6 +223,9 @@ def atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -> None
             temp_file.write(content)
             temp_file.flush()
             os.fsync(temp_file.fileno())
+        # mkstemp creates 0600 files; keep the permissions of the one it replaces.
+        if path.exists():
+            shutil.copymode(path, temp_path)
         os.replace(temp_path, path)
     except Exception:
         with suppress(OSError):
@@ -441,6 +444,23 @@ def main(argv: list[str] | None = None) -> None:
                 prefix="error",
                 stderr=True,
             )
+            sys.exit(1)
+
+    # Those commands can take minutes. Anything they, or the user meanwhile,
+    # changed would be missing from the release and lost in a rollback.
+    if args.pre_flight_cmds:
+        changes = run_cmd(["git", "status", "--porcelain"]).stdout
+        if (
+            changes.strip()
+            or run_cmd(["git", "rev-parse", "HEAD"]).stdout.strip() != local_hash
+        ):
+            _output(
+                "The repository changed while the pre-flight commands ran. "
+                "Commit, stash, or undo the changes and release again:",
+                prefix="error",
+                stderr=True,
+            )
+            sys.stderr.write(changes)
             sys.exit(1)
 
     if args.dry_run:
