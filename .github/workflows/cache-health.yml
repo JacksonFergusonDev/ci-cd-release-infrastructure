@@ -1,0 +1,44 @@
+name: Cache Health
+
+on:
+  workflow_call:
+    inputs:
+      targets:
+        description: JSON array of {name, prefix, workflow, job, inputs?} cache targets
+        required: true
+        type: string
+      branch:
+        description: Branch whose caches to check
+        required: false
+        type: string
+        default: main
+      threshold_gb:
+        description: Fail when total repository cache usage exceeds this many GB
+        required: false
+        type: string
+        default: '9.5'
+      repair:
+        description: Dispatch the workflow that saves a missing cache
+        required: false
+        type: boolean
+        default: true
+
+# A called workflow may not ask for more than its caller grants, so ask for
+# nothing here; the job requests only the actions: write it needs.
+permissions: {}
+
+jobs:
+  check:
+    name: Check Actions caches
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Check for missing caches and high usage
+        uses: $/.github/actions/check-actions-caches
+        with:
+          targets: ${{ inputs.targets }}
+          branch: ${{ inputs.branch }}
+          threshold-gb: ${{ inputs.threshold_gb }}
+          repair: ${{ inputs.repair }}

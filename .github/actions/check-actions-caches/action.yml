@@ -1,0 +1,42 @@
+name: Check GitHub Actions caches
+description: >-
+  Fail when an expected Rust cache on the default branch has been evicted or
+  total cache usage exceeds the threshold, and optionally dispatch the workflow
+  that saves a missing cache again. Internal step for cache-health.yml.
+
+inputs:
+  targets:
+    description: JSON array of {name, prefix, workflow, job, inputs?} cache targets
+    required: true
+  branch:
+    description: Branch whose caches to check
+    required: false
+    default: main
+  threshold-gb:
+    description: Fail when total repository cache usage exceeds this many GB
+    required: false
+    default: '9.5'
+  repair:
+    description: "'true' dispatches the workflow that saves a missing cache"
+    required: false
+    default: 'false'
+  token:
+    description: Token with actions:read (or actions:write when repair is true)
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check for missing caches and high usage
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        CACHE_HEALTH_TARGETS: ${{ inputs.targets }}
+        CACHE_BRANCH: ${{ inputs.branch }}
+        CACHE_THRESHOLD_GB: ${{ inputs.threshold-gb }}
+        CACHE_REPAIR: ${{ inputs.repair }}
+      run: |
+        args=(--branch "$CACHE_BRANCH" --threshold-gb "$CACHE_THRESHOLD_GB")
+        if [ "$CACHE_REPAIR" = "true" ]; then args+=(--repair); fi
+        python3 "$GITHUB_ACTION_PATH/../../../scripts/check_actions_caches.py" "${args[@]}"

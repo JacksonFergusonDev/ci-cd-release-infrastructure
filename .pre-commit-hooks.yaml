@@ -15,3 +15,24 @@
   entry: scripts/check_version_pins.py
   language: script
   files: ^\.github/(workflows/[^/]+\.ya?ml|actions/.+/action\.ya?ml)$
+
+- id: worktree-target
+  name: fill this worktree's Cargo build folder
+  description: >-
+    Clone third-party Cargo crates into each Git worktree's target/, keep a
+    seed in .git/worktree-seed/, remove idle worktree build folders, prune
+    old workspace builds past the disk budget, and check worktree locations.
+  entry: scripts/worktree_target.py
+  language: script
+  always_run: true
+  pass_filenames: false
+  stages: [post-checkout, pre-push]
+
+- id: one-at-a-time
+  name: run heavy command one at a time
+  description: >-
+    Serialize heavy build or test commands across all worktrees of a clone
+    using .git/heavy-checks.lock and run them under nice.
+  entry: scripts/one_at_a_time.py
+  language: script
+  pass_filenames: false
