@@ -149,8 +149,7 @@ def test_build_resource_blocks_parses_pinned_requirements(mocker, tmp_path):
         "\n"
         "target==1.0.0\n"
         "requests[socks]==2.32.3 ; python_version >= '3.8'\n"
-        "idna==3.10\n"
-        "pkg @ git+https://example.com/pkg\n",
+        "idna==3.10\n",
         encoding="utf-8",
     )
     sdist = mocker.patch(
@@ -181,14 +180,19 @@ def test_build_resource_blocks_excludes_root_by_canonical_name(mocker, tmp_path)
     assert 'resource "dep"' in blocks[0]
 
 
-def test_build_resource_blocks_warns_on_unpinned(mocker, tmp_path, capsys):
+@pytest.mark.parametrize(
+    "line",
+    ["pkg @ git+https://example.com/pkg", "-e ./packages/pkg", "./packages/pkg"],
+)
+def test_build_resource_blocks_rejects_dependencies_not_on_pypi(mocker, tmp_path, line):
     reqs = tmp_path / "reqs.txt"
-    reqs.write_text("pkg @ git+https://example.com/pkg\n", encoding="utf-8")
+    reqs.write_text(f"{line}\n", encoding="utf-8")
     sdist = mocker.patch("scripts._brew_utils.get_pypi_sdist")
 
-    assert _brew_utils.build_resource_blocks(reqs, "root") == []
+    with pytest.raises(SystemExit, match="Can't package") as error:
+        _brew_utils.build_resource_blocks(reqs, "root")
+    assert line in str(error.value)
     sdist.assert_not_called()
-    assert "Skipping 'pkg @ git+https://example.com/pkg'" in capsys.readouterr().err
 
 
 def test_build_resource_blocks_rejects_conflicting_pins(mocker, tmp_path):

@@ -359,7 +359,8 @@ def build_resource_blocks(requirements: Path, root_package: str) -> list[str]:
     """Render Homebrew resource blocks for pinned requirements using PyPI sdists.
 
     Requirements must already be resolved for the target platform. The root
-    package is excluded so the formula passes `brew audit`.
+    package is excluded so the formula passes `brew audit`. Exits on a Git, URL
+    or path dependency, which has no PyPI sdist to install from.
     """
     resource_blocks: list[str] = []
     seen: dict[str, str] = {}
@@ -370,17 +371,20 @@ def build_resource_blocks(requirements: Path, root_package: str) -> list[str]:
             # Strip environment markers (e.g., ; python_version >= '3.9')
             line = line.split(";")[0].strip()
 
-            # Skip comments and flags
-            if not line or line.startswith("#") or line.startswith("-"):
+            # Skip comments, flags and the project itself, but not other editable
+            # installs: those are dependencies too.
+            editable = line.startswith(("-e ", "--editable"))
+            if not line or line.startswith("#") or line == "-e .":
+                continue
+            if line.startswith("-") and not editable:
                 continue
 
-            if "==" not in line or " @ " in line:
-                log(
-                    f"Skipping '{line}': only exact PyPI pins (name==version) "
-                    "can become Homebrew resources.",
-                    level="warning",
+            if editable or "==" not in line or " @ " in line:
+                sys.exit(
+                    f"Can't package '{line}': only exact PyPI pins (name==version) "
+                    "can become Homebrew resources, and the formula would be "
+                    "missing this dependency without one."
                 )
-                continue
 
             pkg, version = line.split("==")
             pkg = re.sub(r"\[.*\]", "", pkg).strip()
