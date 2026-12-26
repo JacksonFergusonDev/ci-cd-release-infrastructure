@@ -338,7 +338,7 @@ def release(
                 f"HEAD:refs/heads/{branch}",
                 f"refs/tags/{tag}",
             )
-    except Exception, KeyboardInterrupt:
+    except (Exception, KeyboardInterrupt):
         print(f"Rolling back to {start[:8]}", file=sys.stderr)
         if tagged:
             git(paths.root, "tag", "-d", tag, check_exit=False)

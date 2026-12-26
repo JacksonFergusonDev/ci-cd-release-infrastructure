@@ -25,6 +25,22 @@
       "at any time"
     ]
   },
+  "customManagers": [
+    {
+      "description": "Update the rumdl and actionlint versions that workflows pass to their actions.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "uses: (?<depName>rvben/rumdl)@[^\\n]+\\n\\s+with:\\n\\s+version: \"(?<currentValue>[^\"]+)\"",
+        "uses: raven-actions/(?<depName>actionlint)@[^\\n]+\\n\\s+with:\\n\\s+version: \"(?<currentValue>[^\"]+)\""
+      ],
+      "packageNameTemplate": "{{#if (equals depName 'actionlint')}}rhysd/actionlint{{else}}{{{depName}}}{{/if}}",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    }
+  ],
   "packageRules": [
     {
       "description": "Wait one week before routine updates.",
@@ -51,9 +67,21 @@
       "groupName": "github-actions"
     },
     {
-      "description": "Update this repository's shared actions and workflows in one PR, so every caller moves to a new release at once.",
+      "description": "Update the linters that run in both the Git hooks and CI together, so the two agree.",
+      "matchPackageNames": [
+        "ghcr.io/zizmorcore/zizmor",
+        "rhysd/actionlint",
+        "rvben/rumdl",
+        "rvben/rumdl-pre-commit",
+        "zizmorcore/zizmor-pre-commit"
+      ],
+      "groupName": "repository linters"
+    },
+    {
+      "description": "Update this repository's shared actions, workflows, and pre-commit hooks in one PR, so every caller moves to a new release at once.",
       "matchManagers": [
-        "github-actions"
+        "github-actions",
+        "pre-commit"
       ],
       "matchPackageNames": [
         "JacksonFergusonDev/ci-cd-release-infrastructure",

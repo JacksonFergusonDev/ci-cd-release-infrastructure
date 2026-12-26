@@ -1,0 +1,40 @@
+name: Install apt packages with retries
+description: >-
+  Configure apt HTTP/HTTPS timeouts and retries so a stalled mirror does not
+  hang a Linux CI job, then update and install the requested packages without
+  recommended extras.
+
+inputs:
+  packages:
+    description: Space- or newline-separated list of apt package names to install
+    required: true
+  timeout:
+    description: Per-connection HTTP/HTTPS timeout in seconds
+    required: false
+    default: '20'
+  retries:
+    description: Number of download retries per package
+    required: false
+    default: '5'
+
+runs:
+  using: composite
+  steps:
+    - name: Install apt packages
+      shell: bash
+      env:
+        APT_PACKAGES: ${{ inputs.packages }}
+        APT_TIMEOUT: ${{ inputs.timeout }}
+        APT_RETRIES: ${{ inputs.retries }}
+      run: |
+        set -euo pipefail
+        read -r -a pkgs <<< "$(tr '\n' ' ' <<< "$APT_PACKAGES")"
+        if [[ ${#pkgs[@]} -eq 0 ]]; then
+          echo "::error::apt-install requires at least one package" >&2
+          exit 2
+        fi
+        printf 'Acquire::http::Timeout "%s"; Acquire::https::Timeout "%s"; Acquire::Retries "%s";\n' \
+          "$APT_TIMEOUT" "$APT_TIMEOUT" "$APT_RETRIES" |
+          sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends "${pkgs[@]}"

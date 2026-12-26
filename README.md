@@ -22,8 +22,10 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 .
 ├── .github/
 │   ├── actions/
+│   │   ├── apt-install/             # Retry stalled apt mirrors on Linux CI runners
 │   │   ├── build-python-dist/       # One maturin wheel or the sdist, uploaded as wheels-<target>
 │   │   ├── build-rust-binary/       # Build, version-check, archive and checksum one release target
+│   │   ├── check-actions-caches/    # Internal step for cache-health.yml
 │   │   ├── create-draft-release/    # Check, attest and upload release files to a draft release
 │   │   ├── macos-rust-cache/        # Reusable full-target macOS Cargo cache + mtime restore
 │   │   ├── macos-rust-cache-finish/ # Companion step to stamp completed macOS Cargo builds
@@ -37,6 +39,7 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 │   │   ├── update-formula-pypi/     # Internal step for update-homebrew.yml
 │   │   └── verify-release/          # Internal step for verify-release.yml
 │   └── workflows/
+│       ├── cache-health.yml           # Reusable scheduled check + auto-repair for evicted Rust caches
 │       ├── ci.yml                     # Internal verification pipeline
 │       ├── prune-rust-caches.yml      # Reusable cleanup of superseded Rust caches
 │       ├── selftest.yml               # Runs the release actions on every platform against a fixture crate
@@ -44,7 +47,7 @@ Centralized infrastructure repository for reusable GitHub Actions workflows and 
 │       ├── update-homebrew-binary.yml # Reusable workflow for prebuilt-binary releases
 │       ├── update-homebrew-local.yml  # Reusable workflow using caller repository manifests
 │       └── verify-release.yml         # Reusable tag, manifest, and CHANGELOG verifier
-├── .pre-commit-hooks.yaml            # check-rust-cache and check-version-pins hooks
+├── .pre-commit-hooks.yaml            # check-rust-cache, check-version-pins, worktree-target and one-at-a-time hooks
 ├── default.json                     # Shared Renovate base preset
 ├── rust.json                        # Shared Renovate preset for Cargo workspaces
 ├── tauri-rust.json                  # Shared Renovate preset for Tauri + Cargo workspaces
@@ -212,6 +215,33 @@ To see what it would delete without deleting anything, run the script locally:
 python3 scripts/prune_rust_caches.py --repo owner/name --dry-run
 ```
 
+### 6. Actions Cache Health & Auto-Repair (`cache-health.yml`)
+
+GitHub silently evicts caches once a repository passes 10 GB. This workflow checks that every expected Rust cache on the default branch is present (if its job passed within the last 7 days) and that total cache usage stays below `threshold_gb` (default `9.5`). When `repair: true` (the default), it also dispatches the workflow that saves any missing cache, subject to a 3-day cooldown.
+
+**Caller Workflow Usage:**
+
+```yaml
+on:
+  schedule:
+    - cron: "23 14 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    name: Check Actions caches
+    permissions:
+      actions: write
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/cache-health.yml@<commit-sha> # v1.6.0
+    with:
+      targets: >-
+        [
+          {"name": "macOS arm64", "prefix": "v0-rust-aarch64-apple-darwin-native-Darwin-arm64-", "workflow": "ci.yml", "job": "Rust and desktop / macOS arm64"}
+        ]
+```
+
 ---
 
 ## Release build actions
@@ -357,6 +387,19 @@ Renovate's `rust` preset keeps `toolchain: 1.100.0` in step with `rust-toolchain
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked --workspace --no-run
     ```
+
+- **Retrying apt installer (`.github/actions/apt-install`)**: Configures apt HTTP/HTTPS timeouts (`20` s by default) and retries (`5` by default) so a stalled mirror does not hang a Linux CI job, then installs the requested packages with `--no-install-recommends`.
+
+    ```yaml
+    - name: Install Linux system libraries
+      if: runner.os == 'Linux'
+      timeout-minutes: 5
+      uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/apt-install@<commit-sha> # v1.6.0
+      with:
+        packages: libwebkit2gtk-4.1-dev libxdo-dev
+    ```
+
+- **Worktree Cargo build cache (`worktree-target` hook)** and **heavy check turn-taking (`one-at-a-time` hook)**: `worktree-target` gives each Git worktree its own `target/` by APFS-cloning third-party crates from the most complete build folder or `.git/worktree-seed/`, removes idle worktree build folders, prunes old workspace builds past the disk budget, and checks that worktrees live in supported agent folders. `one-at-a-time` serializes heavy commands across worktrees with `.git/heavy-checks.lock` under `nice`. Both run as `prek` hooks from this repository without copying scripts into callers.
 
 - **Renovate presets (`default.json`, `rust.json`, `tauri-rust.json`)**: Extend `github>JacksonFergusonDev/ci-cd-release-infrastructure` for base policies, `github>JacksonFergusonDev/ci-cd-release-infrastructure:rust` for Cargo workspaces (grouped Rust updates and synced `rust-toolchain.toml` + workflow Rust versions), or `github>JacksonFergusonDev/ci-cd-release-infrastructure:tauri-rust` for Tauri apps, which adds grouped Tauri and frontend updates. The base preset groups updates to this repository's actions and workflows into one PR, so every caller moves to a new release together.
 

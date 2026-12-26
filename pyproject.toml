@@ -32,6 +32,11 @@ dev = [
 
 # ---- ruff ---- #
 
+[tool.ruff]
+# Action and hook scripts run with each runner's own Python (3.12 on Ubuntu
+# 24.04, 3.13 on Windows, 3.9+ on macOS), so avoid 3.14-only syntax (PEP 758).
+target-version = "py312"
+
 [tool.ruff.lint]
 select = [
     "A",   # flake8-builtins
