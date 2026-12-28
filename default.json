@@ -54,9 +54,10 @@
       "minimumReleaseAge": "1 week"
     },
     {
-      "description": "Group routine workflow action updates.",
+      "description": "Group routine GitHub Actions and pre-commit hook updates.",
       "matchManagers": [
-        "github-actions"
+        "github-actions",
+        "pre-commit"
       ],
       "matchUpdateTypes": [
         "minor",
@@ -64,7 +65,7 @@
         "pin",
         "digest"
       ],
-      "groupName": "github-actions"
+      "groupName": "ci-and-hooks"
     },
     {
       "description": "Update the linters that run in both the Git hooks and CI together, so the two agree.",

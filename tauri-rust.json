@@ -8,18 +8,20 @@
   ],
   "packageRules": [
     {
-      "description": "Group routine frontend tooling updates.",
+      "description": "Group routine frontend dependency, dev tooling, and packageManager updates.",
       "matchManagers": [
         "npm"
       ],
       "matchDepTypes": [
-        "devDependencies"
+        "dependencies",
+        "devDependencies",
+        "packageManager"
       ],
       "matchUpdateTypes": [
         "minor",
         "patch"
       ],
-      "groupName": "frontend-dev-tools"
+      "groupName": "frontend-dependencies"
     },
     {
       "description": "Update the Tauri Rust and frontend packages together.",
