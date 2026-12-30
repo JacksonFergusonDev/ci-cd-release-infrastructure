@@ -217,7 +217,7 @@ python3 scripts/prune_rust_caches.py --repo owner/name --dry-run
 
 ### 6. Actions Cache Health & Auto-Repair (`cache-health.yml`)
 
-GitHub silently evicts caches once a repository passes 10 GB. This workflow checks that every expected Rust cache on the default branch is present (if its job passed within the last 7 days) and that total cache usage stays below `threshold_gb` (default `9.5`). When `repair: true` (the default), it also dispatches the workflow that saves any missing cache, subject to a 3-day cooldown.
+GitHub silently evicts caches once a repository passes 10 GB. This workflow checks that every expected Rust cache on the default branch is present (if its job passed within the last 7 days) and that total cache usage stays below `threshold_gb` (default `9.5`). Usage over the threshold only warns while runs on the branch are unfinished, so they can prune first, but usage over GitHub's 10 GB limit always fails. When `repair: true` (the default), it also dispatches the workflow that saves any missing cache, subject to a 3-day cooldown.
 
 **Caller Workflow Usage:**
 
