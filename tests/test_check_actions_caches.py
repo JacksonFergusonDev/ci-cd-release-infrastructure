@@ -264,6 +264,20 @@ def test_usage_over_the_threshold_waits_for_running_builds(status: str) -> None:
     assert "have not finished" in report.warnings[0]
 
 
+@pytest.mark.parametrize("status", ["queued", "in_progress"])
+def test_usage_over_the_limit_fails_while_builds_are_running(status: str) -> None:
+    api = Api(
+        [*all_caches(), cache("other", size_gb=6.1)],
+        runs={"ci.yml": [run(1, status=status)]},
+    )
+
+    report = check(api)
+
+    assert len(report.errors) == 1
+    assert "10.10 GB" in report.errors[0]
+    assert report.warnings == []
+
+
 def repair(api: Api) -> tuple[checker.Report, list[tuple[str, tuple[str, ...]]]]:
     started: list[tuple[str, tuple[str, ...]]] = []
     report = checker.check(

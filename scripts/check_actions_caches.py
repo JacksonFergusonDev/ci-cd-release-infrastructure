@@ -30,7 +30,9 @@ from typing import Any
 # GitHub deletes a cache that nothing has used for this long.
 EXPIRY = timedelta(days=7)
 GB = 1_000_000_000
-# The repository limit is 10 GB.
+# GitHub starts evicting caches once a repository passes this.
+LIMIT_GB = 10
+# Usage above this is reported before it reaches the limit.
 THRESHOLD_GB = 9.5
 # A cache that goes missing again this soon after a repair means the repository
 # is too full to hold it, and rebuilding it would only evict another one.
@@ -282,11 +284,13 @@ def check(
     if total > threshold_gb * GB:
         message = (
             f"Caches use {total / GB:.2f} GB, above the {threshold_gb:g} GB threshold "
-            "(GitHub evicts past 10 GB). See `gh cache list --limit 100 --sort size_in_bytes`."
+            f"(GitHub evicts past {LIMIT_GB} GB). See `gh cache list --limit 100 "
+            "--sort size_in_bytes`."
         )
         # A lockfile change saves every cache again before the old ones are
-        # pruned, which is not worth an alert until the runs are over.
-        if runs.in_progress():
+        # pruned, which is not worth an alert until the runs are over. Past the
+        # limit it is, because GitHub can evict before the pruning happens.
+        if total <= LIMIT_GB * GB and runs.in_progress():
             warnings.append(f"{message} Runs on {branch} have not finished pruning.")
         else:
             errors.append(message)
