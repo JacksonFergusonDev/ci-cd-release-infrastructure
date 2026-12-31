@@ -58,6 +58,11 @@ on:
         required: false
         type: string
         default: 'main'
+      depends_on:
+        description: 'Comma-separated runtime Homebrew formula dependencies (render mode only; e.g., ffmpeg)'
+        required: false
+        type: string
+        default: ''
       tap_repository:
         description: 'Target Homebrew tap repository'
         required: false
@@ -121,6 +126,7 @@ jobs:
           version_pattern: ${{ inputs.version_pattern }}
           cargo_path: ${{ inputs.cargo_path }}
           head_branch: ${{ inputs.head_branch }}
+          depends_on: ${{ inputs.depends_on }}
 
       - name: Validate Ruby syntax and print formula
         env:

@@ -24,6 +24,9 @@ from pathlib import Path
 from scripts._brew_utils import log, log_group, run_logged
 
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+DEPENDENCY_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9@._+-]*(?:/[A-Za-z0-9][A-Za-z0-9@._+-]*)*$"
+)
 
 SUPPORTED_TARGETS: dict[str, tuple[str, str]] = {
     "aarch64-apple-darwin": ("macos", "arm"),
@@ -58,6 +61,17 @@ def parse_targets(raw: str) -> list[str]:
     if len(set(targets)) != len(targets):
         sys.exit(f"Duplicate target triple in --targets: '{raw}'.")
     return targets
+
+
+def parse_depends_on(raw: str) -> list[str]:
+    """Parse and validate a comma-separated list of Homebrew formula dependencies."""
+    deps = [item.strip() for item in raw.split(",") if item.strip()]
+    invalid = [dep for dep in deps if not DEPENDENCY_RE.match(dep)]
+    if invalid:
+        sys.exit(f"Invalid Homebrew dependency name(s): {', '.join(invalid)}.")
+    if len(set(deps)) != len(deps):
+        sys.exit(f"Duplicate dependency in --depends-on: '{raw}'.")
+    return deps
 
 
 def archive_filename(template: str, version: str, target: str) -> str:
@@ -151,6 +165,7 @@ def render_binary_formula(
     version_pattern: str,
     cargo_path: str | None = None,
     head_branch: str | None = "main",
+    depends_on: list[str] | None = None,
 ) -> str:
     """Render a complete, brew-style-clean prebuilt-binary Ruby formula."""
     class_name = formula_class_name(formula_stem)
@@ -207,6 +222,8 @@ def render_binary_formula(
         if len(mac) == 1:
             lines.append(f"  depends_on arch: :{BREW_ARCH[next(iter(mac))]}")
         lines.append("  depends_on :macos")
+        for dep in depends_on or []:
+            lines.append(f'  depends_on "{dep}"')
     else:
         lines.append(f'  version "{version}"')
         lines.append(f'  license "{license_id}"')
@@ -226,6 +243,10 @@ def render_binary_formula(
         if by_os["linux"]:
             lines.append("")
             lines.extend(_render_os_block("linux", by_os["linux"]))
+        if depends_on:
+            lines.append("")
+            for dep in depends_on:
+                lines.append(f'  depends_on "{dep}"')
 
     cargo_args = (
         f'*std_cargo_args(path: "{cargo_path}")' if cargo_path else "*std_cargo_args"
@@ -443,11 +464,17 @@ def main(argv: list[str] | None = None) -> None:
         default="main",
         help="Branch for `head do` source builds (pass empty string to omit)",
     )
+    parser.add_argument(
+        "--depends-on",
+        default="",
+        help="Comma-separated runtime Homebrew formula dependencies (render mode only)",
+    )
 
     args = parser.parse_args(argv)
     version = args.version.lstrip("v")
     tag = f"v{version}"
     targets = parse_targets(args.targets)
+    depends_on = parse_depends_on(args.depends_on)
 
     rel_formula_path = str(Path(args.formula_path))
     resolved_formula = (args.tap_dir / rel_formula_path).resolve()
@@ -487,6 +514,7 @@ def main(argv: list[str] | None = None) -> None:
                 version_pattern=version_pattern,
                 cargo_path=args.cargo_path.strip() or None,
                 head_branch=args.head_branch.strip() or None,
+                depends_on=depends_on,
             )
             resolved_formula.parent.mkdir(parents=True, exist_ok=True)
             resolved_formula.write_text(rendered, encoding="utf-8")

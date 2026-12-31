@@ -29,6 +29,19 @@ def test_parse_targets_validation() -> None:
         binary.parse_targets("aarch64-apple-darwin,aarch64-apple-darwin")
 
 
+def test_parse_depends_on_validation() -> None:
+    assert binary.parse_depends_on("") == []
+    assert binary.parse_depends_on(" , ") == []
+    assert binary.parse_depends_on("ffmpeg, chromaprint") == ["ffmpeg", "chromaprint"]
+    assert binary.parse_depends_on("owner/tap/tool@2") == ["owner/tap/tool@2"]
+
+    with pytest.raises(SystemExit, match="Invalid Homebrew dependency"):
+        binary.parse_depends_on('ffmpeg"; system("bad')
+
+    with pytest.raises(SystemExit, match="Duplicate dependency"):
+        binary.parse_depends_on("ffmpeg,ffmpeg")
+
+
 def test_archive_filename() -> None:
     assert (
         binary.archive_filename(
@@ -91,6 +104,7 @@ def test_render_binary_formula_macos_and_linux() -> None:
         license_id="MIT",
         binary_name="dark-matter",
         version_pattern=r"^dark-matter version \d+\.\d+\.\d+",
+        depends_on=["ffmpeg", "chromaprint"],
     )
 
     assert "class DarkMatter < Formula" in formula
@@ -98,6 +112,8 @@ def test_render_binary_formula_macos_and_linux() -> None:
     # head must precede on_macos per Homebrew FormulaAudit/ComponentsOrder
     assert formula.index("head do") < formula.index("on_macos do")
     assert formula.index("on_macos do") < formula.index("on_linux do")
+    assert formula.index("on_linux do") < formula.index('depends_on "ffmpeg"')
+    assert '  depends_on "ffmpeg"\n  depends_on "chromaprint"\n' in formula
     assert 'url "https://example/mac-arm.tar.gz"' in formula
     assert 'url "https://example/lin-x64.tar.gz"' in formula
     assert 'bin.install "dark-matter"' in formula
@@ -123,9 +139,10 @@ def test_render_binary_formula_macos_only_and_variants() -> None:
         binary_name="demo-cli",
         version_pattern=r"^demo-cli \d+\.\d+\.\d+",
         cargo_path="crates/cli",
+        depends_on=["ffmpeg"],
     )
     assert "if Hardware::CPU.arm?" in formula
-    assert "depends_on :macos" in formula
+    assert '  depends_on :macos\n  depends_on "ffmpeg"\n' in formula
     assert '*std_cargo_args(path: "crates/cli")' in formula
 
     # Single macOS target with head disabled

@@ -54,6 +54,10 @@ inputs:
     description: Git branch for `head do` builds (optional, render mode only)
     required: false
     default: 'main'
+  depends_on:
+    description: Comma-separated runtime Homebrew formula dependencies (optional, render mode only)
+    required: false
+    default: ''
 
 outputs:
   formula_name:
@@ -87,6 +91,7 @@ runs:
         VERSION_PATTERN: ${{ inputs.version_pattern }}
         CARGO_PATH: ${{ inputs.cargo_path }}
         HEAD_BRANCH: ${{ inputs.head_branch }}
+        DEPENDS_ON: ${{ inputs.depends_on }}
       run: |
         REPO_ROOT="$GITHUB_ACTION_PATH/../../.."
         ARGS=(
@@ -114,5 +119,8 @@ runs:
         fi
         if [ -n "$CARGO_PATH" ]; then
           ARGS+=(--cargo-path "$CARGO_PATH")
+        fi
+        if [ -n "$DEPENDS_ON" ]; then
+          ARGS+=(--depends-on "$DEPENDS_ON")
         fi
         PYTHONPATH="$REPO_ROOT" uv run --no-project "$REPO_ROOT/scripts/update_homebrew_binary.py" "${ARGS[@]}"
